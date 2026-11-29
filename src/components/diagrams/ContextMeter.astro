@@ -1,0 +1,369 @@
+---
+/**
+ * ContextMeter: a stacked bar that fills with labelled segments as a session
+ * goes on, collapses on compaction, and can show a second meter (for example a
+ * subagent's own window). Segments are coloured by group; groups marked
+ * `hatch` are striped (for example path-scoped rules).
+ *
+ * Each step changes the meter in this order: `collapse` (remove every segment
+ * in the listed groups, then append `into`), `remove` (drop groups), `restore`
+ * (append segments that come back), then `add` (append new segments). Segments
+ * with `meter: 'secondary'` go to the second meter. Totals are computed.
+ *
+ * Usage in MDX:
+ *   import ContextMeter from '../../../components/diagrams/ContextMeter.astro';
+ *   <ContextMeter
+ *     title="What fills the context window"
+ *     capacity={25000}
+ *     illustrative="illustrative (from the Claude Code docs example session)"
+ *     groups={[
+ *       { id: 'startup', label: 'Startup', tone: 'blue' },
+ *       { id: 'work', label: 'Conversation', tone: 'amber' },
+ *       { id: 'rule', label: 'Path-scoped rules', tone: 'amber', hatch: true },
+ *       { id: 'summary', label: 'Summary', tone: 'green' },
+ *     ]}
+ *     secondary={{ label: "Subagent's own window" }}
+ *     steps={[
+ *       { label: 'Before you type', detail: '...', add: [{ label: 'System prompt', tokens: 4200, group: 'startup' }] },
+ *       { label: '/compact', detail: '...', collapse: { groups: ['work', 'rule'], into: { label: 'Summary', tokens: 1725, group: 'summary' } } },
+ *     ]}
+ *   />
+ */
+import DiagramControls from './DiagramControls.astro';
+import { formatNumber, type Tone } from './layout';
+
+interface Segment {
+	label: string;
+	tokens: number;
+	group: string;
+	meter?: 'main' | 'secondary';
+}
+interface Step {
+	label: string;
+	detail: string;
+	add?: Segment[];
+	collapse?: { groups: string[]; into: Segment };
+	remove?: { groups: string[] };
+	restore?: Segment[];
+	banner?: { tone?: 'info' | 'warn'; text: string };
+}
+interface Group {
+	id: string;
+	label: string;
+	tone: Tone;
+	hatch?: boolean;
+}
+interface Props {
+	title: string;
+	/** Size of the main meter, in tokens. */
+	capacity: number;
+	steps: Step[];
+	groups: Group[];
+	/** A second, smaller meter. Its capacity defaults to the main one. */
+	secondary?: { label: string; capacity?: number };
+	/** Label the numbers as illustrative; a string replaces the default wording. */
+	illustrative?: boolean | string;
+	/** Label for the main meter. */
+	mainLabel?: string;
+	stepMs?: number;
+}
+
+const {
+	title,
+	capacity,
+	steps,
+	groups,
+	secondary,
+	illustrative = false,
+	mainLabel = 'Main context window',
+	stepMs = 3200,
+} = Astro.props;
+
+const uid = `cm${Math.random().toString(36).slice(2, 8)}`;
+const groupOf = new Map(groups.map((g) => [g.id, g]));
+const secCapacity = secondary?.capacity ?? capacity;
+
+// Replay the steps at build time so the browser only applies precomputed layouts.
+interface Placed extends Segment {
+	id: number;
+}
+let nextId = 0;
+const all: Placed[] = [];
+const place = (s: Segment): Placed => {
+	const p = { ...s, id: nextId++ };
+	all.push(p);
+	return p;
+};
+let live: Placed[] = [];
+const layouts = steps.map((step) => {
+	const fresh: Placed[] = [];
+	if (step.collapse) {
+		live = live.filter((s) => !step.collapse!.groups.includes(s.group));
+		const p = place(step.collapse.into);
+		live.push(p);
+		fresh.push(p);
+	}
+	if (step.remove) live = live.filter((s) => !step.remove!.groups.includes(s.group));
+	for (const s of [...(step.restore ?? []), ...(step.add ?? [])]) {
+		const p = place(s);
+		live.push(p);
+		fresh.push(p);
+	}
+	const main = live.filter((s) => (s.meter ?? 'main') === 'main');
+	const sec = live.filter((s) => s.meter === 'secondary');
+	const sum = (list: Placed[]) => list.reduce((a, s) => a + s.tokens, 0);
+	const byGroup = Object.fromEntries(groups.map((g) => [g.id, sum(main.filter((s) => s.group === g.id))]));
+	return { main, sec, fresh, total: sum(main), secTotal: sum(sec), byGroup };
+});
+
+const W = 400;
+const x0 = 8;
+const barW = W - 2 * x0;
+const mainY = 34;
+const mainH = 34;
+const secY = mainY + mainH + 48;
+const secH = 20;
+const H = secondary ? secY + secH + 22 : mainY + mainH + 24;
+
+// Per step: [id, x, width] for every visible segment.
+const frames = layouts.map((l) => {
+	const lay = (list: Placed[], cap: number) => {
+		let x = x0;
+		return list.map((s) => {
+			const w = (s.tokens / cap) * barW;
+			const out = [s.id, +x.toFixed(2), +Math.min(w, x0 + barW - x).toFixed(2)];
+			x += w;
+			return out;
+		});
+	};
+	return {
+		seg: [...lay(l.main, capacity), ...lay(l.sec, secCapacity)],
+		fresh: l.fresh.map((s) => s.id),
+		total: l.total,
+		secTotal: l.secTotal,
+		byGroup: l.byGroup,
+	};
+});
+
+const illustrativeText = illustrative === true ? 'illustrative numbers' : illustrative || '';
+const ticks = [0, 0.25, 0.5, 0.75, 1];
+const fmtK = (n: number) => (n >= 1000 ? `${+(n / 1000).toFixed(1)}k` : String(n));
+---
+
+<figure
+	class="diagram context-meter not-content"
+	data-step-ms={stepMs}
+	data-count={steps.length}
+	data-capacity={capacity}
+	data-frames={JSON.stringify(frames)}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	{illustrativeText && <span class="diagram-tag">{illustrativeText}</span>}
+	<svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title}: a bar showing tokens in use out of ${formatNumber(capacity)}`}>
+		<defs>
+			<pattern id={`${uid}-hatch`} patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)">
+				<line class="cm-hatch-line" x1="0" y1="0" x2="0" y2="5" />
+			</pattern>
+		</defs>
+		<text class="cm-meter-label" x={x0} y={mainY - 10}>{mainLabel}</text>
+		<text class="cm-total" x={W - x0} y={mainY - 10} text-anchor="end">
+			<tspan class="cm-total-num">0</tspan> / {formatNumber(capacity)} tokens
+		</text>
+		<rect class="cm-track" x={x0} y={mainY} width={barW} height={mainH} rx="4" />
+		{
+			all
+				.filter((s) => (s.meter ?? 'main') === 'main')
+				.map((s) => {
+					const g = groupOf.get(s.group);
+					return (
+						<g class={`cm-seg tone-${g?.tone ?? 'neutral'}`} data-seg={s.id}>
+							<title>{`${s.label}: ${formatNumber(s.tokens)} tokens`}</title>
+							<rect class="cm-fill" x={x0} y={mainY} width="0" height={mainH} />
+							{g?.hatch && <rect class="cm-hatch" x={x0} y={mainY} width="0" height={mainH} fill={`url(#${uid}-hatch)`} />}
+						</g>
+					);
+				})
+		}
+		{
+			ticks.map((f) => (
+				<g class="cm-tick">
+					<line x1={x0 + f * barW} y1={mainY + mainH} x2={x0 + f * barW} y2={mainY + mainH + 5} />
+					<text
+						x={x0 + f * barW}
+						y={mainY + mainH + 16}
+						text-anchor={f === 0 ? 'start' : f === 1 ? 'end' : 'middle'}
+					>
+						{fmtK(Math.round(f * capacity))}
+					</text>
+				</g>
+			))
+		}
+		{
+			secondary && (
+				<g class="cm-secondary">
+					<text class="cm-meter-label" x={x0} y={secY - 8}>
+						{secondary.label}
+					</text>
+					<text class="cm-total" x={W - x0} y={secY - 8} text-anchor="end">
+						<tspan class="cm-sec-num">0</tspan> / {formatNumber(secCapacity)}
+					</text>
+					<rect class="cm-track" x={x0} y={secY} width={barW} height={secH} rx="3" />
+					{all
+						.filter((s) => s.meter === 'secondary')
+						.map((s) => {
+							const g = groupOf.get(s.group);
+							return (
+								<g class={`cm-seg tone-${g?.tone ?? 'neutral'}`} data-seg={s.id}>
+									<title>{`${s.label}: ${formatNumber(s.tokens)} tokens`}</title>
+									<rect class="cm-fill" x={x0} y={secY} width="0" height={secH} />
+									{g?.hatch && (
+										<rect class="cm-hatch" x={x0} y={secY} width="0" height={secH} fill={`url(#${uid}-hatch)`} />
+									)}
+								</g>
+							);
+						})}
+				</g>
+			)
+		}
+	</svg>
+	<ul class="cm-legend" aria-hidden="true">
+		{
+			groups.map((g) => (
+				<li class={`tone-${g.tone}${g.hatch ? ' cm-hatched' : ''}`} data-group={g.id}>
+					<span class="cm-swatch" />
+					{g.label} <span class="cm-group-num">0</span>
+				</li>
+			))
+		}
+	</ul>
+	<div class="diagram-notes cm-changes" aria-hidden="true">
+		{
+			layouts.map((l, i) => (
+				<p class={`diagram-note${steps[i].banner?.tone === 'warn' ? ' note-warn' : ''}`} data-note-step={i}>
+					{steps[i].banner && (
+						<>
+							<strong>{steps[i].banner!.text}</strong>
+							<br />
+						</>
+					)}
+					{l.fresh.length > 0 ? (
+						<>
+							<span class="cm-changes-head">Added: </span>
+							{l.fresh.map((s) => `${s.label} ${formatNumber(s.tokens)}`).join(' · ')}
+						</>
+					) : (
+						<span class="cm-changes-head">Nothing added in this step.</span>
+					)}
+				</p>
+			))
+		}
+	</div>
+	<DiagramControls labels={steps.map((s) => s.label)} />
+	<ol class="diagram-details">
+		{
+			steps.map((s, i) => (
+				<li>
+					<strong>{s.label}.</strong> {s.detail}
+					{s.banner && <> {s.banner.text}</>}
+					{layouts[i].fresh.length > 0 && (
+						<> Added: {layouts[i].fresh.map((f) => `${f.label} (${formatNumber(f.tokens)}${f.meter === 'secondary' ? `, ${secondary?.label ?? 'second meter'}` : ''})`).join(', ')}.</>
+					)}{' '}
+					In use: {formatNumber(layouts[i].total)} of {formatNumber(capacity)} tokens
+					{secondary && layouts[i].secTotal > 0 && <>; {secondary.label}: {formatNumber(layouts[i].secTotal)}</>}.
+				</li>
+			))
+		}
+	</ol>
+</figure>
+
+<script>
+	import { createStepPlayer, prefersReducedMotion } from './stepPlayer';
+
+	interface Frame {
+		seg: [number, number, number][];
+		fresh: number[];
+		total: number;
+		secTotal: number;
+		byGroup: Record<string, number>;
+	}
+
+	const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+	const ease = (p: number) => 1 - (1 - p) ** 3;
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.context-meter')) {
+		const frames = JSON.parse(fig.dataset.frames!) as Frame[];
+		const segEls = new Map<number, SVGGElement>();
+		for (const g of fig.querySelectorAll<SVGGElement>('.cm-seg')) segEls.set(Number(g.dataset.seg), g);
+		const totalEl = fig.querySelector<SVGTSpanElement>('.cm-total-num')!;
+		const secEl = fig.querySelector<SVGTSpanElement>('.cm-sec-num');
+		const groupEls = [...fig.querySelectorAll<HTMLElement>('.cm-legend li')];
+		const noteEls = [...fig.querySelectorAll<HTMLElement>('.diagram-note')];
+
+		// What is drawn now, per segment id: [x, width]; tweened toward the target frame.
+		const shown = new Map<number, [number, number]>();
+		let shownTotal = 0;
+		let shownSec = 0;
+		let anim = 0;
+
+		const draw = (geo: Map<number, [number, number]>, total: number, sec: number) => {
+			for (const [id, g] of segEls) {
+				const [x, w] = geo.get(id) ?? [0, 0];
+				for (const r of g.querySelectorAll('rect')) {
+					r.setAttribute('x', String(x));
+					r.setAttribute('width', String(Math.max(0, w > 1.5 ? w - 0.6 : w)));
+				}
+			}
+			totalEl.textContent = fmt(total);
+			if (secEl) secEl.textContent = fmt(sec);
+		};
+
+		const show = (step: number) => {
+			const f = frames[step];
+			const target = new Map<number, [number, number]>();
+			for (const [id, x, w] of f.seg) target.set(id, [x, w]);
+			for (const [id, g] of segEls) g.classList.toggle('fresh', f.fresh.includes(id));
+			groupEls.forEach((li) => {
+				const n = f.byGroup[li.dataset.group!] ?? 0;
+				li.querySelector('.cm-group-num')!.textContent = fmt(n);
+				li.classList.toggle('empty', n === 0);
+			});
+			noteEls.forEach((n) => n.classList.toggle('active', Number(n.dataset.noteStep) === step));
+
+			cancelAnimationFrame(anim);
+			const from = new Map(shown);
+			const fromTotal = shownTotal;
+			const fromSec = shownSec;
+			const settle = () => {
+				shown.clear();
+				for (const [id, v] of target) shown.set(id, v);
+				shownTotal = f.total;
+				shownSec = f.secTotal;
+				draw(shown, shownTotal, shownSec);
+			};
+			if (prefersReducedMotion()) return settle();
+			const start = performance.now();
+			const tick = (now: number) => {
+				const p = ease(Math.min(1, (now - start) / 700));
+				const geo = new Map<number, [number, number]>();
+				for (const id of new Set([...from.keys(), ...target.keys()])) {
+					const a = from.get(id);
+					const b = target.get(id);
+					// New segments grow from the end of the bar's filled part; removed ones shrink in place.
+					const [ax, aw] = a ?? [b![0], 0];
+					const [bx, bw] = b ?? [a![0], 0];
+					geo.set(id, [ax + (bx - ax) * p, aw + (bw - aw) * p]);
+				}
+				shownTotal = fromTotal + (f.total - fromTotal) * p;
+				shownSec = fromSec + (f.secTotal - fromSec) * p;
+				shown.clear();
+				for (const [id, v] of geo) shown.set(id, v);
+				draw(geo, shownTotal, shownSec);
+				if (p < 1) anim = requestAnimationFrame(tick);
+				else settle();
+			};
+			anim = requestAnimationFrame(tick);
+		};
+
+		createStepPlayer(fig, { count: Number(fig.dataset.count), onStep: show });
+	}
+</script>

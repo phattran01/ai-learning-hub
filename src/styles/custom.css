@@ -11,6 +11,62 @@
 	--diagram-accent: var(--sl-color-accent);
 	--diagram-accent-high: var(--sl-color-accent-high);
 	--diagram-accent-low: var(--sl-color-accent-low);
+	/* Semantic colour families (Starlight swaps these for light and dark). */
+	--diagram-blue: var(--sl-color-blue);
+	--diagram-blue-low: var(--sl-color-blue-low);
+	--diagram-blue-high: var(--sl-color-blue-high);
+	--diagram-amber: var(--sl-color-orange);
+	--diagram-amber-low: var(--sl-color-orange-low);
+	--diagram-amber-high: var(--sl-color-orange-high);
+	--diagram-green: var(--sl-color-green);
+	--diagram-green-low: var(--sl-color-green-low);
+	--diagram-green-high: var(--sl-color-green-high);
+	--diagram-red: var(--sl-color-red);
+	--diagram-red-low: var(--sl-color-red-low);
+	--diagram-red-high: var(--sl-color-red-high);
+	--diagram-purple: var(--sl-color-purple);
+	--diagram-purple-low: var(--sl-color-purple-low);
+	--diagram-purple-high: var(--sl-color-purple-high);
+}
+
+/*
+ * Tone classes: an element with .tone-<name> gets --tone, --tone-low, and
+ * --tone-high, which component styles use for strokes, fills, and text.
+ */
+.diagram .tone-accent {
+	--tone: var(--diagram-accent);
+	--tone-low: var(--diagram-accent-low);
+	--tone-high: var(--diagram-accent-high);
+}
+.diagram .tone-neutral {
+	--tone: var(--diagram-muted);
+	--tone-low: var(--diagram-surface);
+	--tone-high: var(--diagram-text);
+}
+.diagram .tone-blue {
+	--tone: var(--diagram-blue);
+	--tone-low: var(--diagram-blue-low);
+	--tone-high: var(--diagram-blue-high);
+}
+.diagram .tone-amber {
+	--tone: var(--diagram-amber);
+	--tone-low: var(--diagram-amber-low);
+	--tone-high: var(--diagram-amber-high);
+}
+.diagram .tone-green {
+	--tone: var(--diagram-green);
+	--tone-low: var(--diagram-green-low);
+	--tone-high: var(--diagram-green-high);
+}
+.diagram .tone-red {
+	--tone: var(--diagram-red);
+	--tone-low: var(--diagram-red-low);
+	--tone-high: var(--diagram-red-high);
+}
+.diagram .tone-purple {
+	--tone: var(--diagram-purple);
+	--tone-low: var(--diagram-purple-low);
+	--tone-high: var(--diagram-purple-high);
 }
 
 .diagram {
@@ -39,9 +95,75 @@
 
 .diagram-controls {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 0.75rem;
+	gap: 0.5rem 0.75rem;
 	margin-top: 0.5rem;
+}
+
+/* Numbered step buttons (DiagramControls). */
+.diagram-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem;
+}
+
+.diagram-controls .diagram-step {
+	min-width: 1.9rem;
+	padding: 0.15rem 0.45rem;
+	border-color: var(--diagram-line);
+	color: var(--diagram-muted);
+}
+
+.diagram-controls .diagram-step.active {
+	border-color: var(--diagram-accent);
+	background: var(--diagram-accent-low);
+	color: var(--diagram-text);
+}
+
+.diagram-controls button:focus-visible {
+	outline: 2px solid var(--diagram-accent-high);
+	outline-offset: 2px;
+}
+
+/* Notes pinned to a step: all share one grid cell so the height never jumps. */
+.diagram-notes {
+	display: grid;
+	margin-top: 0.5rem;
+}
+
+.diagram-note {
+	grid-area: 1 / 1;
+	margin: 0;
+	padding: 0.4rem 0.7rem;
+	border-left: 3px solid var(--diagram-accent);
+	border-radius: 0.3rem;
+	background: var(--diagram-surface);
+	color: var(--diagram-text);
+	font-size: var(--sl-text-sm);
+	visibility: hidden;
+	opacity: 0;
+	transition: opacity 0.3s;
+}
+
+.diagram-note.active {
+	visibility: visible;
+	opacity: 1;
+}
+
+.diagram-note.note-warn {
+	border-left-color: var(--diagram-amber);
+	background: var(--diagram-amber-low);
+}
+
+.diagram-tag {
+	display: inline-block;
+	margin-bottom: 0.5rem;
+	padding: 0.1rem 0.55rem;
+	border-radius: 999px;
+	border: 1px dashed var(--diagram-line);
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-muted);
 }
 
 .diagram-controls button {
@@ -165,5 +287,1119 @@
 	.loop-diagram .node circle,
 	.diagram-details li {
 		transition: none;
+	}
+}
+
+/* SequenceFlow */
+
+.seq-flow svg {
+	max-width: 560px;
+}
+
+.seq-flow .seq-band rect {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+	stroke-width: 1.5;
+}
+
+.seq-flow .seq-band text {
+	fill: var(--tone-high);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.seq-flow .seq-band {
+	opacity: 0;
+	transition: opacity 0.4s;
+}
+
+.seq-flow .seq-band.active {
+	opacity: 1;
+}
+
+.seq-flow .seq-lane rect {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+	transition: stroke 0.3s, fill 0.3s;
+}
+
+.seq-flow .seq-lane.active rect {
+	stroke: var(--diagram-accent);
+	fill: var(--diagram-accent-low);
+}
+
+.seq-flow .seq-lane text {
+	fill: var(--diagram-text);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.seq-flow .seq-lifeline {
+	stroke: var(--diagram-line);
+	stroke-width: 1;
+	stroke-dasharray: 3 4;
+}
+
+.seq-flow .seq-row {
+	cursor: pointer;
+	transition: opacity 0.35s;
+}
+
+.seq-flow .seq-row.future {
+	opacity: 0.12;
+}
+
+.seq-flow .seq-row.past {
+	opacity: 0.55;
+}
+
+.seq-flow .seq-label {
+	fill: var(--diagram-text);
+	font-size: 13px;
+}
+
+.seq-flow .seq-row.active .seq-label {
+	font-weight: 600;
+}
+
+.seq-flow .seq-arrow {
+	stroke: var(--tone);
+	stroke-width: 1.5;
+}
+
+.seq-flow .seq-row.active .seq-arrow {
+	stroke-width: 2.5;
+}
+
+.seq-flow .seq-head {
+	fill: var(--tone);
+}
+
+.seq-flow .kind-result .seq-arrow,
+.seq-flow .kind-queued .seq-arrow {
+	stroke-dasharray: 5 4;
+}
+
+.seq-flow .seq-gutter {
+	fill: var(--tone);
+}
+
+.seq-flow .seq-queued-tag rect {
+	fill: var(--diagram-amber-low);
+	stroke: var(--diagram-amber);
+}
+
+.seq-flow .seq-queued-tag text {
+	fill: var(--diagram-amber-high);
+	font-size: 9px;
+	font-weight: 600;
+}
+
+.seq-flow .seq-dot {
+	fill: var(--tone);
+	opacity: 0;
+	filter: drop-shadow(0 0 4px var(--tone));
+}
+
+.seq-flow .seq-dot.moving,
+.seq-flow .seq-dot.parked {
+	opacity: 1;
+}
+
+.seq-flow .seq-dot.parked {
+	animation: seq-park 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes seq-park {
+	to {
+		opacity: 0.35;
+	}
+}
+
+.seq-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem 1rem;
+	margin: 0.5rem 0 0;
+	padding: 0;
+	list-style: none;
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-muted);
+}
+
+.seq-legend li {
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	margin: 0;
+}
+
+.seq-legend li::before {
+	content: '';
+	width: 1.2rem;
+	height: 3px;
+	border-radius: 2px;
+	background: var(--tone);
+}
+
+.seq-detail {
+	display: inline;
+}
+
+/* ContextMeter */
+
+.context-meter svg {
+	max-width: 600px;
+}
+
+.context-meter .cm-meter-label {
+	fill: var(--diagram-text);
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.context-meter .cm-total {
+	fill: var(--diagram-muted);
+	font-size: 13px;
+}
+
+.context-meter .cm-total-num,
+.context-meter .cm-sec-num {
+	fill: var(--diagram-text);
+	font-weight: 700;
+}
+
+.context-meter .cm-track {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 1;
+}
+
+.context-meter .cm-fill {
+	fill: var(--tone);
+	opacity: 0.75;
+}
+
+.context-meter .cm-seg.fresh .cm-fill {
+	opacity: 1;
+	stroke: var(--diagram-text);
+	stroke-width: 1;
+}
+
+.context-meter .cm-hatch-line {
+	stroke: var(--sl-color-black);
+	stroke-width: 2;
+	opacity: 0.55;
+}
+
+.context-meter .cm-tick line {
+	stroke: var(--diagram-line);
+}
+
+.context-meter .cm-tick text {
+	fill: var(--diagram-muted);
+	font-size: 12px;
+}
+
+.cm-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem 1rem;
+	margin: 0.5rem 0 0;
+	padding: 0;
+	list-style: none;
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-text);
+}
+
+.cm-legend li {
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	margin: 0;
+	transition: opacity 0.3s;
+}
+
+.cm-legend li.empty {
+	opacity: 0.45;
+}
+
+.cm-legend .cm-swatch {
+	width: 0.85rem;
+	height: 0.85rem;
+	border-radius: 0.2rem;
+	background: var(--tone);
+}
+
+.cm-legend .cm-hatched .cm-swatch {
+	background: repeating-linear-gradient(45deg, var(--tone) 0 3px, var(--sl-color-black) 3px 5px);
+}
+
+.cm-legend .cm-group-num {
+	color: var(--diagram-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.cm-changes .cm-changes-head {
+	color: var(--diagram-muted);
+}
+
+/* DialSelector */
+
+.dial-selector svg {
+	max-width: 440px;
+}
+
+.dial-selector .dial-ring {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-width: 2;
+	stroke-dasharray: 4 6;
+}
+
+.dial-selector .dial-ring-arrow {
+	fill: var(--diagram-muted);
+}
+
+.dial-selector .dial-pointer {
+	transition: transform 0.6s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+
+.dial-selector .dial-pointer line {
+	stroke: var(--diagram-accent);
+	stroke-width: 3;
+	stroke-linecap: round;
+}
+
+.dial-selector .dial-pointer polygon {
+	fill: var(--diagram-accent);
+}
+
+.dial-selector .dial-keycap rect {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+	transform-box: fill-box;
+	transform-origin: center;
+}
+
+.dial-selector .dial-keycap text {
+	fill: var(--diagram-text);
+	font-size: 12px;
+	font-weight: 700;
+	font-family: var(--sl-font-mono);
+}
+
+.dial-selector .dial-keycap.press rect {
+	animation: dial-press 0.5s ease-out;
+}
+
+@keyframes dial-press {
+	30% {
+		transform: scale(0.9);
+		fill: var(--diagram-accent-low);
+		stroke: var(--diagram-accent);
+	}
+}
+
+.dial-selector .dial-pos {
+	cursor: pointer;
+}
+
+.dial-selector .dial-pos rect {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+	transition: fill 0.3s, stroke 0.3s;
+}
+
+.dial-selector .dial-pos text {
+	fill: var(--diagram-text);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.dial-selector .dial-pos.dial-outside rect {
+	stroke-dasharray: 4 3;
+}
+
+.dial-selector .dial-pos.dial-warn rect {
+	stroke: var(--diagram-red);
+	stroke-width: 2;
+}
+
+.dial-selector .dial-pos.selected rect {
+	fill: var(--diagram-accent-low);
+	stroke: var(--diagram-accent);
+	stroke-width: 2.5;
+}
+
+.dial-selector .dial-pos.dial-warn.selected rect {
+	fill: var(--diagram-red-low);
+	stroke: var(--diagram-red);
+}
+
+.dial-selector .dial-pos .dial-note {
+	fill: var(--diagram-muted);
+	font-size: 10px;
+	font-weight: 400;
+}
+
+.dial-selector .dial-track,
+.dial-selector .dial-track-fill {
+	stroke-width: 6;
+	stroke-linecap: butt;
+}
+
+.dial-selector .dial-track {
+	stroke: var(--diagram-line);
+}
+
+.dial-selector .dial-track-fill {
+	stroke: var(--diagram-accent);
+	transition: transform 0.6s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+
+.dial-selector .dial-stop {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 2;
+}
+
+.dial-selector .dial-pos.selected .dial-stop-label {
+	fill: var(--diagram-accent-high);
+	font-weight: 700;
+}
+
+.dial-selector .dial-stop-label {
+	font-size: 13px;
+}
+
+.dial-selector .dial-badge {
+	fill: var(--diagram-muted);
+	font-size: 10px;
+	font-weight: 400;
+}
+
+.dial-selector .dial-badge-mark {
+	fill: var(--diagram-muted);
+}
+
+.dial-selector .dial-knob {
+	transition: transform 0.6s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+
+.dial-selector .dial-knob circle {
+	fill: var(--diagram-accent-high);
+	stroke: var(--diagram-accent);
+	stroke-width: 3;
+	filter: drop-shadow(0 0 5px var(--diagram-accent));
+}
+
+.dial-selector .dial-boost {
+	cursor: pointer;
+}
+
+.dial-selector .dial-bubble {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+	transition: stroke 0.4s, fill 0.4s;
+}
+
+.dial-selector .dial-bubble-text {
+	fill: var(--diagram-text);
+	font-size: 12px;
+}
+
+.dial-selector .dial-chip {
+	opacity: 0;
+	transform: translate(-150px, -6px);
+	transition: transform 0.7s cubic-bezier(0.3, 0.7, 0.3, 1), opacity 0.4s;
+}
+
+.dial-selector .dial-chip rect {
+	fill: var(--diagram-purple-low);
+	stroke: var(--diagram-purple);
+	stroke-width: 1.5;
+}
+
+.dial-selector .dial-chip text {
+	fill: var(--diagram-purple-high);
+	font-size: 11px;
+	font-weight: 700;
+	font-family: var(--sl-font-mono);
+}
+
+.dial-selector .dial-boost-at {
+	fill: var(--diagram-purple-high);
+	font-size: 11px;
+	font-weight: 700;
+	opacity: 0;
+	transition: opacity 0.4s 0.4s;
+}
+
+.dial-selector .dial-boost.active .dial-chip {
+	opacity: 1;
+	transform: none;
+}
+
+.dial-selector .dial-boost.active .dial-bubble {
+	stroke: var(--diagram-purple);
+	fill: var(--diagram-purple-low);
+	filter: drop-shadow(0 0 6px var(--diagram-purple));
+}
+
+.dial-selector .dial-boost.active .dial-boost-at {
+	opacity: 1;
+}
+
+.dial-panels {
+	display: grid;
+	margin-top: 0.75rem;
+}
+
+.dial-panel {
+	grid-area: 1 / 1;
+	padding: 0.6rem 0.8rem;
+	border: 1px solid var(--diagram-line);
+	border-radius: 0.5rem;
+	background: var(--diagram-surface);
+	font-size: var(--sl-text-sm);
+	color: var(--diagram-text);
+	visibility: hidden;
+	opacity: 0;
+	transition: opacity 0.3s;
+}
+
+.dial-panel.active {
+	visibility: visible;
+	opacity: 1;
+}
+
+.dial-panel.dial-warn {
+	border-color: var(--diagram-red);
+}
+
+.dial-panel p {
+	margin: 0;
+}
+
+.dial-panel .dial-panel-title {
+	font-weight: 700;
+	margin-bottom: 0.3rem;
+}
+
+.dial-panel .dial-status {
+	display: inline-block;
+	margin-bottom: 0.4rem;
+	font-size: var(--sl-text-xs);
+}
+
+.dial-panel dl {
+	margin: 0;
+}
+
+.dial-panel dl > div {
+	margin: 0.2rem 0 0;
+}
+
+.dial-panel dt {
+	display: inline;
+	font-weight: 600;
+	color: var(--diagram-muted);
+}
+
+.dial-panel dt::after {
+	content: ': ';
+}
+
+.dial-panel dd {
+	display: inline;
+	margin: 0;
+}
+
+.dial-bars {
+	margin-top: 0.5rem;
+}
+
+.dial-bar {
+	display: grid;
+	grid-template-columns: minmax(6rem, auto) 1fr;
+	align-items: center;
+	gap: 0.6rem;
+	margin: 0.2rem 0 0;
+	font-size: var(--sl-text-xs);
+}
+
+.dial-bar-track {
+	height: 0.5rem;
+	border-radius: 999px;
+	background: var(--sl-color-gray-5);
+	overflow: hidden;
+}
+
+.dial-bar-fill {
+	display: block;
+	height: 100%;
+	border-radius: 999px;
+	background: var(--diagram-accent);
+}
+
+.dial-panel .dial-bars-caption {
+	margin-top: 0.3rem;
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-muted);
+	font-style: italic;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dial-selector .dial-pointer,
+	.dial-selector .dial-knob,
+	.dial-selector .dial-track-fill,
+	.dial-selector .dial-chip,
+	.dial-selector .dial-bubble,
+	.dial-selector .dial-boost-at,
+	.dial-selector .dial-pos rect,
+	.dial-panel {
+		transition: none;
+	}
+	.dial-selector .dial-keycap.press rect {
+		animation: none;
+	}
+}
+
+/* LayerStack */
+
+.layer-stack .ls-stage {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 0.45rem;
+	padding-top: 0.25rem;
+}
+
+.layer-stack.ls-gate .ls-stage,
+.layer-stack.ls-precedence .ls-stage {
+	padding-top: 2.4rem;
+	overflow: hidden;
+}
+
+.layer-stack .ls-layer {
+	--stop: var(--diagram-accent);
+	--stop-low: var(--diagram-accent-low);
+	padding: 0.55rem 0.75rem;
+	border: 1.5px solid var(--diagram-line);
+	border-left: 5px solid var(--tone);
+	border-radius: 0.5rem;
+	background: var(--diagram-surface);
+	color: var(--diagram-text);
+	transition: background-color 0.3s, border-color 0.3s, opacity 0.3s;
+}
+
+.layer-stack .ls-layer-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.3rem 0.6rem;
+	min-height: 1.6rem;
+	padding-right: 0;
+	font-size: var(--sl-text-sm);
+}
+
+.layer-stack.ls-gate .ls-layer-head,
+.layer-stack.ls-precedence .ls-layer-head {
+	padding-right: 7.5rem;
+}
+
+.layer-stack .ls-layer-label {
+	font-weight: 600;
+	font-family: var(--sl-font);
+}
+
+.layer-stack .ls-layer.active {
+	border-color: var(--diagram-accent);
+	background: var(--diagram-accent-low);
+}
+
+.layer-stack .ls-layer.passed {
+	opacity: 0.6;
+}
+
+.layer-stack .ls-layer.stop-red {
+	--stop: var(--diagram-red);
+	--stop-low: var(--diagram-red-low);
+}
+.layer-stack .ls-layer.stop-amber {
+	--stop: var(--diagram-amber);
+	--stop-low: var(--diagram-amber-low);
+}
+.layer-stack .ls-layer.stop-green {
+	--stop: var(--diagram-green);
+	--stop-low: var(--diagram-green-low);
+}
+.layer-stack .ls-layer.stop-blue {
+	--stop: var(--diagram-blue);
+	--stop-low: var(--diagram-blue-low);
+}
+.layer-stack .ls-layer.stop-purple {
+	--stop: var(--diagram-purple);
+	--stop-low: var(--diagram-purple-low);
+}
+
+.layer-stack .ls-layer.stopped {
+	border-color: var(--stop);
+	background: var(--stop-low);
+}
+
+.layer-stack .ls-value {
+	padding: 0 0.5rem;
+	border-radius: 999px;
+	background: var(--diagram-accent-low);
+	color: var(--diagram-accent-high);
+	font-family: var(--sl-font-mono);
+	font-size: var(--sl-text-xs);
+}
+
+.layer-stack .ls-value.unset {
+	background: transparent;
+	border: 1px dashed var(--diagram-line);
+	color: var(--diagram-muted);
+}
+
+.layer-stack .ls-outcome {
+	font-size: var(--sl-text-xs);
+	font-weight: 700;
+	color: var(--diagram-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.layer-stack .ls-layer.stopped .ls-outcome {
+	color: var(--diagram-text);
+}
+
+.layer-stack .ls-drop {
+	position: absolute;
+	top: 0;
+	right: 0.6rem;
+	max-width: 7rem;
+	padding: 0.2rem 0.55rem;
+	border: 1.5px solid var(--tone);
+	border-radius: 0.4rem;
+	background: var(--tone-low);
+	color: var(--tone-high);
+	font-family: var(--sl-font-mono);
+	font-size: 0.7rem;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+	box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+	pointer-events: none;
+}
+
+.layer-stack .ls-tiles {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4rem;
+	margin-top: 0.45rem;
+}
+
+.layer-stack .ls-tile {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.25rem;
+	padding: 0.3rem 0.5rem;
+	border: 1.5px solid var(--tone);
+	border-radius: 0.4rem;
+	background: var(--sl-color-bg-nav);
+	font-size: var(--sl-text-xs);
+	transition: box-shadow 0.3s, background-color 0.3s;
+}
+
+.layer-stack .ls-tile-label {
+	font-weight: 600;
+	margin-right: 0.15rem;
+}
+
+.layer-stack .ls-badge {
+	padding: 0 0.4rem;
+	border-radius: 999px;
+	background: var(--diagram-surface);
+	border: 1px solid var(--diagram-line);
+	color: var(--diagram-muted);
+	font-size: 0.68rem;
+	white-space: nowrap;
+}
+
+.layer-stack .ls-tile.pulse {
+	background: var(--tone-low);
+	animation: ls-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes ls-pulse {
+	50% {
+		box-shadow: 0 0 0 4px var(--tone-low), 0 0 10px var(--tone);
+	}
+}
+
+.layer-stack .ls-wrap {
+	display: flex;
+	flex-direction: column;
+	gap: 0.45rem;
+	padding: 0.5rem;
+	border: 2px dashed var(--diagram-line);
+	border-radius: 0.7rem;
+	transition: border-color 0.3s, background-color 0.3s;
+}
+
+.layer-stack .ls-wrap.active {
+	border-color: var(--diagram-accent);
+	background: var(--diagram-accent-low);
+}
+
+.layer-stack .ls-wrap-label {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.3rem;
+	margin: 0;
+	font-size: var(--sl-text-sm);
+	font-weight: 600;
+	color: var(--diagram-text);
+}
+
+.ls-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem 1rem;
+	margin: 0.6rem 0 0;
+	padding: 0;
+	list-style: none;
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-muted);
+}
+
+.ls-legend li {
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	margin: 0;
+}
+
+.ls-legend li::before {
+	content: '';
+	width: 0.85rem;
+	height: 0.85rem;
+	border: 2px solid var(--tone);
+	border-radius: 0.2rem;
+}
+
+.layer-stack .ls-aside {
+	margin: 0.6rem 0 0;
+	padding: 0.35rem 0.65rem;
+	border: 1px dashed var(--diagram-line);
+	border-radius: 0.4rem;
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-muted);
+}
+
+.ls-meters {
+	display: grid;
+	margin-top: 0.75rem;
+}
+
+.ls-meter-state {
+	grid-area: 1 / 1;
+	visibility: hidden;
+}
+
+.ls-meter-state.active {
+	visibility: visible;
+}
+
+.ls-meter-state p {
+	margin: 0;
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-muted);
+}
+
+.ls-meter-state .ls-meter-label {
+	font-weight: 600;
+	color: var(--diagram-text);
+}
+
+.ls-meter {
+	display: flex;
+	gap: 2px;
+	height: 1.1rem;
+	margin: 0.25rem 0;
+	padding: 2px;
+	border: 1px solid var(--diagram-line);
+	border-radius: 0.3rem;
+	background: var(--diagram-surface);
+}
+
+.ls-meter-block {
+	display: block;
+	height: 100%;
+	border-radius: 2px;
+	background: var(--tone);
+	transition: width 0.5s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.layer-stack .ls-layer,
+	.layer-stack .ls-tile,
+	.layer-stack .ls-wrap,
+	.ls-meter-block {
+		transition: none;
+	}
+	.layer-stack .ls-tile.pulse {
+		animation: none;
+	}
+}
+
+/* ComparisonMatrix */
+
+.comparison-matrix .cmx-table {
+	display: table;
+	width: 100%;
+	margin: 0;
+	border-collapse: separate;
+	border-spacing: 0;
+	font-size: var(--sl-text-sm);
+	color: var(--diagram-text);
+}
+
+.comparison-matrix .cmx-table th,
+.comparison-matrix .cmx-table td {
+	padding: 0.45rem 0.6rem;
+	border: 0;
+	border-bottom: 1px solid var(--sl-color-gray-5);
+	text-align: left;
+	vertical-align: top;
+	background: transparent;
+}
+
+.comparison-matrix thead th {
+	color: var(--diagram-muted);
+	font-size: var(--sl-text-xs);
+	font-weight: 600;
+}
+
+.comparison-matrix tbody tr {
+	cursor: pointer;
+	transition: background-color 0.3s, opacity 0.3s;
+}
+
+.comparison-matrix tbody tr th {
+	font-weight: 600;
+	border-left: 3px solid transparent;
+}
+
+.comparison-matrix tbody tr.active {
+	background: var(--diagram-accent-low);
+}
+
+.comparison-matrix tbody tr.active th {
+	border-left-color: var(--diagram-accent);
+}
+
+.comparison-matrix .cmx-yes::before {
+	content: '✓ ' / '';
+	color: var(--diagram-green);
+	font-weight: 700;
+}
+
+.comparison-matrix .cmx-no::before {
+	content: '✗ ' / '';
+	color: var(--diagram-red);
+	font-weight: 700;
+}
+
+/* Narrow screens: each row becomes a card with labelled cells. */
+@media (max-width: 40rem) {
+	.comparison-matrix .cmx-table,
+	.comparison-matrix .cmx-table tbody,
+	.comparison-matrix .cmx-table tr,
+	.comparison-matrix .cmx-table th,
+	.comparison-matrix .cmx-table td {
+		display: block;
+	}
+	.comparison-matrix thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+	.comparison-matrix tbody tr {
+		margin-bottom: 0.5rem;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.5rem;
+	}
+	.comparison-matrix .cmx-table th,
+	.comparison-matrix .cmx-table td {
+		border-bottom: 0;
+		padding: 0.3rem 0.6rem;
+	}
+	/* The column name takes the ::before slot (replacing the yes/no mark). */
+	.comparison-matrix .cmx-table td[data-label] {
+		display: grid;
+		grid-template-columns: minmax(7rem, 40%) 1fr;
+		gap: 0.5rem;
+	}
+	.comparison-matrix .cmx-table td[data-label]::before {
+		content: attr(data-label);
+		color: var(--diagram-muted);
+		font-size: var(--sl-text-xs);
+		font-weight: 600;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.comparison-matrix tbody tr {
+		transition: none;
+	}
+}
+
+/* FileTree */
+
+.file-tree .ft-tree {
+	margin: 0;
+	padding: 0.4rem 0;
+	list-style: none;
+	font-family: var(--sl-font-mono);
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-text);
+}
+
+.file-tree .ft-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.15rem 0.45rem;
+	margin: 0.1rem 0;
+	padding: 0.2rem 0.45rem 0.2rem calc(0.45rem + var(--depth) * 1rem);
+	border-left: 3px solid transparent;
+	border-radius: 0.3rem;
+	transition: background-color 0.35s, border-color 0.35s, opacity 0.35s;
+}
+
+.file-tree .ft-icon {
+	flex: none;
+	margin: 0;
+	width: 0.95rem;
+	max-width: none;
+	height: 0.95rem;
+	fill: none;
+	stroke: var(--diagram-muted);
+	stroke-width: 1.3;
+	stroke-linejoin: round;
+}
+
+.file-tree .ft-dir .ft-name {
+	color: var(--diagram-muted);
+}
+
+.file-tree .ft-badge {
+	padding: 0 0.35rem;
+	border: 1px solid var(--diagram-line);
+	border-radius: 0.3rem;
+	background: var(--diagram-surface);
+	font-size: 0.68rem;
+	color: var(--diagram-muted);
+}
+
+.file-tree .ft-order:not(:empty) {
+	display: inline-grid;
+	place-items: center;
+	min-width: 1.25rem;
+	height: 1.25rem;
+	border-radius: 999px;
+	background: var(--diagram-accent);
+	color: var(--sl-color-black);
+	font-family: var(--sl-font);
+	font-weight: 700;
+	font-size: 0.7rem;
+}
+
+.file-tree .ft-tag {
+	font-family: var(--sl-font);
+	font-size: 0.72rem;
+	color: var(--diagram-muted);
+}
+
+.file-tree .ft-tag:not(:empty)::before {
+	content: '← ' / '';
+}
+
+.file-tree .ft-file.state-idle {
+	opacity: 0.6;
+}
+
+.file-tree .ft-file.state-loaded {
+	border-left-color: var(--diagram-accent);
+	background: var(--diagram-accent-low);
+}
+
+.file-tree .ft-file.state-ondemand {
+	border-left-color: var(--diagram-blue);
+	background: var(--diagram-blue-low);
+}
+
+.file-tree .ft-file.state-skipped {
+	opacity: 0.55;
+}
+
+.file-tree .ft-file.state-skipped .ft-name {
+	text-decoration: line-through;
+}
+
+.file-tree .ft-file.state-summarized {
+	border-left-color: var(--diagram-line);
+	opacity: 0.6;
+}
+
+.file-tree .ft-file.state-summarized .ft-name {
+	font-style: italic;
+}
+
+.file-tree .ft-file.state-reinjected {
+	border-left-color: var(--diagram-green);
+	background: var(--diagram-green-low);
+	animation: ft-flash 0.9s ease-out 2;
+}
+
+.file-tree .ft-file:is(.state-loaded, .state-ondemand, .state-reinjected) .ft-tag {
+	color: var(--diagram-text);
+}
+
+@keyframes ft-flash {
+	40% {
+		box-shadow: 0 0 0 2px var(--diagram-green);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.file-tree .ft-row {
+		transition: none;
+	}
+	.file-tree .ft-file.state-reinjected {
+		animation: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.seq-flow .seq-row,
+	.seq-flow .seq-band,
+	.seq-flow .seq-lane rect,
+	.diagram-note {
+		transition: none;
+	}
+	.seq-flow .seq-dot.parked {
+		animation: none;
 	}
 }

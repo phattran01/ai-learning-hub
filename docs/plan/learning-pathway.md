@@ -216,7 +216,7 @@ Surveying 40 dbt models inline reads 40 SQL files into your window and they ride
   1. "Before you type": segments appear in this order: System prompt 4,200 · Auto memory 680 · Environment info 280 · MCP tool names 120 · Skill descriptions 450 · `~/.claude/CLAUDE.md` 320 · Project CLAUDE.md 1,800. Group them as "startup" (one colour).
   2. "First prompt": prompt 45.
   3. "As Claude works": Read `auth.ts` 2,400 · Read `tokens.ts` 1,100 · Rule `api-conventions.md` 380 (path-scoped rule, distinct hatch) · Read `middleware.ts` 1,800 · Read `auth.test.ts` 1,600 · Rule `testing.md` 290 · Search 600 · analysis 800 · Edit 400 · formatter hook 120 · Edit 600 · hook 100 · test output 1,200 · summary 400.
-  4. "Follow-up with a subagent": the second meter fills to 9,890; only "call 80 + summary 420 + response 1,200" enter the main meter.
+  4. "Follow-up with a subagent": the second meter fills to 9,890; only "follow-up prompt 40 + call 80 + summary 420 + response 1,200" enter the main meter. (Running totals from the docs: 7,895 after step 2, 19,685 after step 3, 21,425 after step 4, 22,225 after step 5.)
   5. "End of session": `!git status` 180 · skill body 620. Readout: 22,225 tokens in use.
   6. "/compact": conversation segments collapse into one "summary 1,725" block; startup segments stay; four file reads and the skill body re-appear; path-scoped rule segments disappear. Readout: 17,095.
 - (Optional: map the file names to dbt equivalents in the caption only, but keep the docs' numbers.)

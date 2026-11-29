@@ -67,7 +67,7 @@ const centerLines = center ? center.split('\n') : [];
 		}
 		{
 			nodes.map((n, i) => (
-				<g class="node" data-index={i} tabindex="0" role="button" aria-label={`Step ${i + 1}: ${n.label}`}>
+				<g class="node" data-step={i} tabindex="0" role="button" aria-label={`Step ${i + 1}: ${n.label}`}>
 					<circle cx={n.x} cy={n.y} r={nodeR} />
 					<text class="node-num" x={n.x} y={n.y - nodeR + 16} text-anchor="middle">
 						{i + 1}
@@ -103,81 +103,23 @@ const centerLines = center ? center.split('\n') : [];
 </figure>
 
 <script>
-	const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+	import { createStepPlayer } from './stepPlayer';
 
 	for (const fig of document.querySelectorAll<HTMLElement>('.loop-diagram')) {
-		const stepMs = Number(fig.dataset.stepMs);
 		const count = Number(fig.dataset.count);
 		const cx = Number(fig.dataset.cx);
 		const cy = Number(fig.dataset.cy);
 		const r = Number(fig.dataset.r);
 		const pulse = fig.querySelector<SVGCircleElement>('.pulse')!;
-		const nodes = [...fig.querySelectorAll<SVGGElement>('.node')];
-		const details = [...fig.querySelectorAll<HTMLLIElement>('.diagram-details li')];
-		const toggle = fig.querySelector<HTMLButtonElement>('.play-toggle')!;
-		const readout = fig.querySelector<HTMLElement>('.readout')!;
 
 		// t is measured in steps: t = 2.5 means halfway between step 3 and step 4.
-		let t = 0;
-		let playing = !reduceMotion;
-		let visible = true;
-		let last: number | null = null;
-		let active = -1;
-
-		const render = () => {
-			const a = -Math.PI / 2 + ((t % count) * 2 * Math.PI) / count;
-			pulse.setAttribute('cx', String(cx + r * Math.cos(a)));
-			pulse.setAttribute('cy', String(cy + r * Math.sin(a)));
-			const idx = Math.floor(t) % count;
-			if (idx !== active) {
-				active = idx;
-				nodes.forEach((n, i) => n.classList.toggle('active', i === idx));
-				details.forEach((d, i) => d.classList.toggle('active', i === idx));
-				readout.textContent = `Step ${idx + 1} of ${count}`;
-			}
-		};
-
-		const frame = (now: number) => {
-			if (playing && visible) {
-				if (last !== null) t += (now - last) / stepMs;
-				last = now;
-			} else {
-				last = null;
-			}
-			render();
-			requestAnimationFrame(frame);
-		};
-
-		const setPlaying = (p: boolean) => {
-			playing = p;
-			toggle.textContent = p ? 'Pause' : 'Play';
-			toggle.setAttribute('aria-pressed', String(p));
-			fig.classList.toggle('paused', !p);
-		};
-
-		const jumpTo = (i: number) => {
-			setPlaying(false);
-			t = i;
-			render();
-		};
-
-		toggle.addEventListener('click', () => setPlaying(!playing));
-		nodes.forEach((n, i) => {
-			n.addEventListener('click', () => jumpTo(i));
-			n.addEventListener('keydown', (e) => {
-				if (e.key === 'Enter' || e.key === ' ') {
-					e.preventDefault();
-					jumpTo(i);
-				}
-			});
+		createStepPlayer(fig, {
+			count,
+			onFrame: (t) => {
+				const a = -Math.PI / 2 + ((t % count) * 2 * Math.PI) / count;
+				pulse.setAttribute('cx', String(cx + r * Math.cos(a)));
+				pulse.setAttribute('cy', String(cy + r * Math.sin(a)));
+			},
 		});
-
-		new IntersectionObserver(([entry]) => {
-			visible = entry.isIntersecting;
-		}).observe(fig);
-
-		setPlaying(playing);
-		render();
-		requestAnimationFrame(frame);
 	}
 </script>

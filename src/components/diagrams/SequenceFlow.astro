@@ -1,0 +1,366 @@
+---
+/**
+ * SequenceFlow: actors as lanes with messages animated between them, one step
+ * at a time (a sequence diagram). Optional mode band (e.g. the permission mode
+ * over time), phase colours, queued messages, and notes pinned to a step.
+ *
+ * Steps: each message is one step, unless it sets `join: true`, which draws it
+ * in the same step as the message before it (for "three quick arrows").
+ * Step numbers in `band.fromStep` and `notes.atStep` are 1-based.
+ *
+ * Usage in MDX:
+ *   import SequenceFlow from '../../../components/diagrams/SequenceFlow.astro';
+ *   <SequenceFlow
+ *     title="One turn, lane by lane"
+ *     lanes={[{ id: 'you', label: 'You' }, { id: 'model', label: 'Claude (model)' }, { id: 'cc', label: 'Claude Code (harness)' }]}
+ *     messages={[
+ *       { from: 'you', to: 'model', label: 'unique test fails; fix it' },
+ *       { from: 'model', to: 'cc', label: 'Bash: dbt test', phase: 'gather', detail: 'A tool call request.' },
+ *       { from: 'cc', to: 'model', label: 'tool result', kind: 'result', phase: 'gather', join: true },
+ *     ]}
+ *     band={[{ fromStep: 1, label: 'plan', tone: 'neutral' }, { fromStep: 3, label: 'manual', tone: 'green' }]}
+ *     notes={[{ atStep: 2, text: 'The model only requests actions.', tone: 'warn' }]}
+ *   />
+ *
+ * Planned, not built yet: the "stream" variant (event cards arriving left to
+ * right, `kind: 'event'`) for L2.5 and L5.3.
+ */
+import DiagramControls from './DiagramControls.astro';
+import { clamp, textWidth, wrapText, type Tone } from './layout';
+
+type Kind = 'call' | 'result' | 'queued' | 'error' | 'event';
+interface Lane {
+	id: string;
+	label: string;
+}
+interface Message {
+	from: string;
+	to: string;
+	/** Short text drawn on the arrow (up to two lines of about 38 characters). */
+	label: string;
+	/** Longer text for the details list. */
+	detail?: string;
+	/** Id from `phases` (default phases: gather, act, verify). */
+	phase?: string;
+	kind?: Kind;
+	/** Draw in the same step as the previous message. */
+	join?: boolean;
+}
+interface Band {
+	fromStep: number;
+	label: string;
+	tone?: Tone;
+}
+interface Note {
+	atStep: number;
+	text: string;
+	tone?: 'info' | 'warn';
+}
+interface Phase {
+	id: string;
+	label: string;
+	tone: Tone;
+}
+interface Props {
+	title: string;
+	lanes: Lane[];
+	messages: Message[];
+	band?: Band[];
+	/** Word shown before the band label, e.g. "Mode: plan". */
+	bandTitle?: string;
+	notes?: Note[];
+	phases?: Phase[];
+	stepMs?: number;
+	/** Only 'lanes' is implemented. */
+	variant?: 'lanes';
+}
+
+const {
+	title,
+	lanes,
+	messages,
+	band = [],
+	bandTitle = 'Mode',
+	notes = [],
+	phases = [
+		{ id: 'gather', label: 'Gather context', tone: 'blue' },
+		{ id: 'act', label: 'Take action', tone: 'amber' },
+		{ id: 'verify', label: 'Verify results', tone: 'green' },
+	],
+	stepMs = 2600,
+} = Astro.props;
+
+const W = 400;
+const pad = 8;
+const laneW = (W - 2 * pad) / lanes.length;
+const laneX = new Map(lanes.map((l, i) => [l.id, pad + laneW * (i + 0.5)]));
+const laneName = new Map(lanes.map((l) => [l.id, l.label]));
+const phaseOf = new Map(phases.map((p) => [p.id, p]));
+
+const fontSize = 13;
+const lineH = 16;
+const bandH = band.length ? 26 : 0;
+const headerTop = bandH ? bandH + 8 : 0;
+const headerChars = Math.max(6, Math.floor((laneW - 12) / (12 * 0.56)));
+const headers = lanes.map((l) => ({ ...l, x: laneX.get(l.id)!, lines: wrapText(l.label, headerChars, 2) }));
+const headerH = 40;
+
+// Group messages into steps.
+let stepIndex = -1;
+const steps: number[][] = [];
+const tagged = messages.map((m, i) => {
+	if (!m.join || stepIndex < 0) {
+		stepIndex += 1;
+		steps.push([]);
+	}
+	steps[stepIndex].push(i);
+	return { ...m, step: stepIndex, kind: m.kind ?? 'call' };
+});
+
+const bandFor = (step: number) => {
+	let found = -1;
+	band.forEach((b, i) => {
+		if (b.fromStep - 1 <= step) found = i;
+	});
+	return found;
+};
+
+// Lay out one row per message.
+let y = headerTop + headerH + 14;
+const rows = tagged.map((m) => {
+	const x1 = laneX.get(m.from) ?? pad;
+	const x2 = laneX.get(m.to) ?? pad;
+	const self = m.from === m.to;
+	const lines = wrapText(m.label, 38, 2);
+	const w = Math.max(...lines.map((l) => textWidth(l, fontSize)));
+	const anchorX = self ? x1 + 24 + w / 2 : (x1 + x2) / 2;
+	const tx = clamp(anchorX, pad + w / 2, W - pad - w / 2);
+	const top = y;
+	const arrowY = top + lines.length * lineH + 4;
+	y = arrowY + 14;
+	const dir = Math.sign(x2 - x1) || 1;
+	const phase = m.phase ? phaseOf.get(m.phase) : undefined;
+	const tone: Tone = m.kind === 'error' ? 'red' : m.kind === 'event' ? 'purple' : (phase?.tone ?? 'accent');
+	return {
+		...m,
+		self,
+		lines,
+		tx,
+		top,
+		arrowY,
+		x1: self ? x1 : x1 + dir * 4,
+		x2: self ? x1 : x2 - dir * 6,
+		dir,
+		tone,
+		bandIndex: bandFor(m.step),
+		height: y - top,
+	};
+});
+const H = y + 6;
+const bandTone = (i: number) => (i >= 0 ? (band[i].tone ?? 'neutral') : 'neutral');
+
+const stepLabels = steps.map((idxs) => messages[idxs[0]].label);
+const describe = (m: Message) =>
+	m.from === m.to ? `${laneName.get(m.from)}:` : `${laneName.get(m.from)} → ${laneName.get(m.to)}:`;
+const usedPhases = phases.filter((p) => messages.some((m) => m.phase === p.id));
+---
+
+<figure
+	class="diagram seq-flow not-content"
+	data-step-ms={stepMs}
+	data-count={steps.length}
+	data-bands={JSON.stringify(band.map((b) => b.fromStep - 1))}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	<svg viewBox={`0 0 ${W} ${H}`} role="group" aria-label={title}>
+		{
+			band.map((b, i) => (
+				<g class={`seq-band tone-${b.tone ?? 'neutral'}`} data-band={i}>
+					<rect x={pad} y="0" width={W - 2 * pad} height={bandH} rx="6" />
+					<text x={W / 2} y={bandH / 2} text-anchor="middle" dominant-baseline="middle">
+						{bandTitle}: {b.label}
+					</text>
+				</g>
+			))
+		}
+		{
+			headers.map((h) => (
+				<g class="seq-lane" data-lane={h.id}>
+					<line class="seq-lifeline" x1={h.x} y1={headerTop + headerH} x2={h.x} y2={H - 4} />
+					<rect x={h.x - laneW / 2 + 4} y={headerTop} width={laneW - 8} height={headerH} rx="8" />
+					{h.lines.map((line, j) => (
+						<text
+							x={h.x}
+							y={headerTop + headerH / 2 + (j - (h.lines.length - 1) / 2) * 14}
+							text-anchor="middle"
+							dominant-baseline="middle"
+						>
+							{line}
+						</text>
+					))}
+				</g>
+			))
+		}
+		{
+			rows.map((r) => (
+				<g
+					class={`seq-row kind-${r.kind} tone-${r.tone}`}
+					data-step={r.step}
+					data-from={r.from}
+					data-to={r.to}
+					data-x1={r.x1}
+					data-x2={r.x2}
+				>
+					{band.length > 0 && (
+						<rect class={`seq-gutter tone-${bandTone(r.bandIndex)}`} x="0" y={r.top - 4} width="4" height={r.height} />
+					)}
+					{r.lines.map((line, j) => (
+						<text class="seq-label" x={r.tx} y={r.top + 11 + j * lineH} text-anchor="middle">
+							{line}
+						</text>
+					))}
+					{r.self ? (
+						<path
+							class="seq-arrow"
+							d={`M ${r.x1 + 4} ${r.arrowY - 5} h 14 v 10 h -10`}
+							fill="none"
+						/>
+					) : (
+						<line class="seq-arrow" x1={r.x1} y1={r.arrowY} x2={r.x2} y2={r.arrowY} />
+					)}
+					{r.self ? (
+						<polygon class="seq-head" points={`${r.x1 + 4},${r.arrowY + 5} ${r.x1 + 10},${r.arrowY + 1} ${r.x1 + 10},${r.arrowY + 9}`} />
+					) : (
+						<polygon
+							class="seq-head"
+							points={`${r.x2 + r.dir * 6},${r.arrowY} ${r.x2},${r.arrowY - 4.5} ${r.x2},${r.arrowY + 4.5}`}
+						/>
+					)}
+					{r.kind === 'queued' && (
+						<g class="seq-queued-tag">
+							<rect x={r.x1 + (r.dir > 0 ? 2 : -50)} y={r.arrowY + 3} width="48" height="13" rx="6.5" />
+							<text x={r.x1 + (r.dir > 0 ? 26 : -26)} y={r.arrowY + 10} text-anchor="middle" dominant-baseline="middle">
+								queued
+							</text>
+						</g>
+					)}
+					<circle class="seq-dot" r="5" cx={r.x1} cy={r.arrowY} />
+				</g>
+			))
+		}
+	</svg>
+	{
+		usedPhases.length > 0 && (
+			<ul class="seq-legend" aria-label="Phase colours">
+				{usedPhases.map((p) => (
+					<li class={`tone-${p.tone}`}>{p.label}</li>
+				))}
+			</ul>
+		)
+	}
+	{
+		notes.length > 0 && (
+			<div class="diagram-notes" aria-hidden="true">
+				{notes.map((n) => (
+					<p class={`diagram-note note-${n.tone ?? 'info'}`} data-note-step={n.atStep - 1}>
+						{n.text}
+					</p>
+				))}
+			</div>
+		)
+	}
+	<DiagramControls labels={stepLabels} />
+	<ol class="diagram-details">
+		{
+			steps.map((idxs, s) => (
+				<li>
+					{idxs.map((i) => {
+						const m = messages[i];
+						const phase = m.phase ? phaseOf.get(m.phase) : undefined;
+						return (
+							<span class="seq-detail">
+								<strong>{describe(m)}</strong> {m.label}
+								{m.kind === 'queued' && ' (queued until the running tool calls finish)'}
+								{phase && <em> ({phase.label.toLowerCase()})</em>}
+								{m.detail && <>. {m.detail}</>}{' '}
+							</span>
+						);
+					})}
+					{band.length > 0 && bandFor(s) >= 0 && (bandFor(s - 1) !== bandFor(s)) && (
+						<span> {bandTitle} is now {band[bandFor(s)].label}.</span>
+					)}
+					{notes
+						.filter((n) => n.atStep - 1 === s)
+						.map((n) => (
+							<span> Note: {n.text}</span>
+						))}
+				</li>
+			))
+		}
+	</ol>
+</figure>
+
+<script>
+	import { createStepPlayer } from './stepPlayer';
+
+	const bandFor = (bands: { from: number }[], step: number) => {
+		let found = -1;
+		bands.forEach((b, i) => {
+			if (b.from <= step) found = i;
+		});
+		return found;
+	};
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.seq-flow')) {
+		const rows = [...fig.querySelectorAll<SVGGElement>('.seq-row')];
+		const lanes = [...fig.querySelectorAll<SVGGElement>('.seq-lane')];
+		const bandEls = [...fig.querySelectorAll<SVGGElement>('.seq-band')];
+		const noteEls = [...fig.querySelectorAll<HTMLElement>('.diagram-note')];
+		const rowInfo = rows.map((row) => ({
+			row,
+			step: Number(row.dataset.step),
+			x1: Number(row.dataset.x1),
+			x2: Number(row.dataset.x2),
+			queued: row.classList.contains('kind-queued'),
+			dot: row.querySelector<SVGCircleElement>('.seq-dot')!,
+		}));
+		// 0-based first step of each band segment.
+		const bandStarts = (JSON.parse(fig.dataset.bands ?? '[]') as number[]).map((from) => ({ from }));
+		let inStep: typeof rowInfo = [];
+
+		createStepPlayer(fig, {
+			count: Number(fig.dataset.count),
+			onStep: (step) => {
+				inStep = rowInfo.filter((r) => r.step === step);
+				const involved = new Set<string>();
+				for (const r of rowInfo) {
+					r.row.classList.toggle('past', r.step < step);
+					r.row.classList.toggle('future', r.step > step);
+					if (r.step === step) {
+						involved.add(r.row.dataset.from!);
+						involved.add(r.row.dataset.to!);
+					}
+				}
+				lanes.forEach((l) => l.classList.toggle('active', involved.has(l.dataset.lane!)));
+				const b = bandFor(bandStarts, step);
+				bandEls.forEach((el, i) => el.classList.toggle('active', i === b));
+				noteEls.forEach((n) => n.classList.toggle('active', Number(n.dataset.noteStep) === step));
+			},
+			onFrame: (t, playing) => {
+				const frac = t - Math.floor(t);
+				inStep.forEach((r, k) => {
+					const local = frac * inStep.length - k;
+					let p = playing ? clamp01(local / 0.7) : 1;
+					if (r.queued && playing) p = clamp01((local - 0.35) / 0.5);
+					r.dot.setAttribute('cx', String(r.x1 + (r.x2 - r.x1) * p));
+					r.dot.classList.toggle('moving', playing && p > 0 && p < 1 && r.x1 !== r.x2);
+					r.dot.classList.toggle('parked', playing && r.queued && p === 0);
+				});
+			},
+		});
+	}
+
+	function clamp01(v: number) {
+		return Math.min(1, Math.max(0, v));
+	}
+</script>

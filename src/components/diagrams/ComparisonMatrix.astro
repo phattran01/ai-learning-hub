@@ -1,0 +1,108 @@
+---
+/**
+ * ComparisonMatrix: a comparison table whose rows are highlighted one at a
+ * time, each with a detail sentence. Cells that are exactly "Yes" or "No" get a
+ * check or cross mark. On narrow screens each row becomes a card with labelled
+ * cells, so the table never scrolls sideways.
+ *
+ * Steps are the rows, in table order; `highlightSequence` (row labels) sets the
+ * autoplay order if it should differ.
+ *
+ * Usage in MDX:
+ *   import ComparisonMatrix from '../../../components/diagrams/ComparisonMatrix.astro';
+ *   <ComparisonMatrix
+ *     title="Who can invoke a skill"
+ *     rowHeader="Frontmatter"
+ *     columns={['You can type /name', 'Claude can invoke', 'Use for']}
+ *     rows={[
+ *       { label: '(default)', cells: ['Yes', 'Yes', 'Reference knowledge'], detail: '...' },
+ *       { label: 'disable-model-invocation: true', code: true, cells: ['Yes', 'No', 'Deploys'], detail: '...' },
+ *     ]}
+ *   />
+ *
+ * Planned, not built yet: column highlights, filter chips, and `barRow`
+ * (for L3.4, L4.1, and L4.6).
+ */
+import DiagramControls from './DiagramControls.astro';
+
+interface Row {
+	label: string;
+	cells: string[];
+	detail: string;
+	/** Render the row label as code. */
+	code?: boolean;
+}
+interface Props {
+	title: string;
+	columns: string[];
+	rows: Row[];
+	/** Header for the row-label column. */
+	rowHeader?: string;
+	/** Autoplay order as row labels. Defaults to table order. */
+	highlightSequence?: string[];
+	stepMs?: number;
+}
+
+const { title, columns, rows, rowHeader = '', highlightSequence, stepMs = 2600 } = Astro.props;
+
+const order = highlightSequence
+	? highlightSequence.map((label) => {
+			const i = rows.findIndex((r) => r.label === label);
+			if (i < 0) throw new Error(`ComparisonMatrix "${title}": unknown row "${label}"`);
+			return i;
+		})
+	: rows.map((_, i) => i);
+const mark = (v: string) => (v === 'Yes' ? 'cmx-yes' : v === 'No' ? 'cmx-no' : '');
+---
+
+<figure
+	class="diagram comparison-matrix not-content"
+	data-step-ms={stepMs}
+	data-count={rows.length}
+	data-order={JSON.stringify(order)}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	<table class="cmx-table">
+		<thead>
+			<tr>
+				<th scope="col">{rowHeader}</th>
+				{columns.map((c) => <th scope="col">{c}</th>)}
+			</tr>
+		</thead>
+		<tbody>
+			{
+				rows.map((r, i) => (
+					<tr data-step={i}>
+						<th scope="row">{r.code ? <code>{r.label}</code> : r.label}</th>
+						{r.cells.map((cell, j) => (
+							<td data-label={columns[j]} class={mark(cell)}>
+								{cell}
+							</td>
+						))}
+					</tr>
+				))
+			}
+		</tbody>
+	</table>
+	<DiagramControls labels={rows.map((r) => r.label)} />
+	<ol class="diagram-details">
+		{
+			rows.map((r) => (
+				<li>
+					<strong>{r.label}.</strong> {r.detail}
+				</li>
+			))
+		}
+	</ol>
+</figure>
+
+<script>
+	import { createStepPlayer } from './stepPlayer';
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.comparison-matrix')) {
+		createStepPlayer(fig, {
+			count: Number(fig.dataset.count),
+			order: JSON.parse(fig.dataset.order!) as number[],
+		});
+	}
+</script>

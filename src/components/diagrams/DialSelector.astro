@@ -1,0 +1,403 @@
+---
+/**
+ * DialSelector: a set of discrete positions (a ring of modes or a slider of
+ * levels) with a readout panel for the selected one, optional qualitative bars,
+ * an optional key-cap cue (e.g. Shift+Tab), and an optional one-turn "boost"
+ * step (e.g. an `ultrathink` chip that lifts one prompt while the dial stays put).
+ *
+ * Steps are the positions, in the order given (plus the boost step at the end).
+ * `sequence` (position labels, repeats allowed) sets the autoplay path; positions
+ * left out of it, such as one drawn `outside` the ring, are still reachable by
+ * clicking or with the step buttons.
+ *
+ * Usage in MDX:
+ *   import DialSelector from '../../../components/diagrams/DialSelector.astro';
+ *   <DialSelector
+ *     title="Permission modes"
+ *     variant="ring"
+ *     keyCap="Shift+Tab"
+ *     positions={[
+ *       { label: 'Manual', statusBar: '⏸ manual mode on', readout: { 'Runs without asking': 'Reads', 'Use it for': '...' } },
+ *       { label: "Don't ask", outside: true, note: 'not in Shift+Tab cycle', readout: { ... } },
+ *       { label: 'Bypass', tone: 'warn', readout: { ... } },
+ *     ]}
+ *     sequence={['Manual', 'Bypass']}
+ *   />
+ *   <DialSelector variant="slider" title="Effort" barsCaption="illustrative"
+ *     positions={[{ label: 'low', readout: { 'Good for': '...' }, bars: [{ label: 'Latency', value: 0.2 }] }]}
+ *     boost={{ chip: 'ultrathink', prompt: 'Will this clustering key help?', at: 'xhigh', knob: 'medium', label: 'ultrathink', detail: '...' }} />
+ *
+ * Planned, not built yet: `markerSets` (a toggle that moves per-model "default"
+ * markers, for L4.2).
+ */
+import DiagramControls from './DiagramControls.astro';
+import { sentence, wrapText } from './layout';
+
+interface Position {
+	label: string;
+	/** Heading → text pairs shown in the readout panel. */
+	readout: Record<string, string>;
+	/** Status-bar text, shown in a monospace strip. */
+	statusBar?: string;
+	/** Qualitative bars, value from 0 to 1. */
+	bars?: { label: string; value: number }[];
+	/** Short marker above a slider stop (e.g. "default"). */
+	badge?: string;
+	/** Short note drawn next to the position (e.g. "not in Shift+Tab cycle"). */
+	note?: string;
+	/** Draw outside the ring (ring variant). */
+	outside?: boolean;
+	tone?: 'warn';
+	/** Extra sentence for the details list. */
+	detail?: string;
+}
+interface Boost {
+	/** Text on the chip, e.g. "ultrathink". */
+	chip: string;
+	/** Prompt bubble text. */
+	prompt: string;
+	/** Level the single turn runs at, e.g. "xhigh". */
+	at: string;
+	/** Position label the dial stays on during the boost (default: last in sequence). */
+	knob?: string;
+	/** Step label. */
+	label: string;
+	detail: string;
+}
+interface Props {
+	title: string;
+	variant: 'ring' | 'slider';
+	positions: Position[];
+	/** Autoplay path as position labels (repeats allowed). Defaults to all positions not drawn outside. */
+	sequence?: string[];
+	keyCap?: string;
+	/** Caption for the bars, e.g. "illustrative". */
+	barsCaption?: string;
+	boost?: Boost;
+	stepMs?: number;
+}
+
+const { title, variant, positions, sequence, keyCap, barsCaption, boost, stepMs = 2400 } = Astro.props;
+
+const indexOf = (label: string) => {
+	const i = positions.findIndex((p) => p.label === label);
+	if (i < 0) throw new Error(`DialSelector "${title}": unknown position "${label}"`);
+	return i;
+};
+const seq = sequence ? sequence.map(indexOf) : positions.flatMap((p, i) => (p.outside ? [] : [i]));
+const boostIndex = positions.length;
+const order = boost ? [...seq, boostIndex] : seq;
+const boostKnob = boost ? (boost.knob ? indexOf(boost.knob) : seq[seq.length - 1]) : 0;
+// Which position the dial shows at each step.
+const knobAt = [...positions.map((_, i) => i), ...(boost ? [boostKnob] : [])];
+
+const W = 360;
+let H = 0;
+const cx = W / 2;
+const cy = 128;
+const R = 96;
+const pillW = 92;
+const pillH = 28;
+
+interface Node {
+	x: number;
+	y: number;
+	angle: number;
+	lines: string[];
+}
+const nodes: Node[] = [];
+if (variant === 'ring') {
+	const ring = positions.map((p, i) => i).filter((i) => !positions[i].outside);
+	let outsideCount = 0;
+	positions.forEach((p, i) => {
+		if (p.outside) {
+			const x = W - pillW / 2 - 6;
+			const y = 22 + outsideCount * 58;
+			outsideCount += 1;
+			nodes[i] = { x, y, angle: (Math.atan2(x - cx, cy - y) * 180) / Math.PI, lines: wrapText(p.label, 14, 1) };
+		} else {
+			const k = ring.indexOf(i);
+			const a = (k * 360) / ring.length;
+			const rad = (a * Math.PI) / 180;
+			nodes[i] = { x: cx + R * Math.sin(rad), y: cy - R * Math.cos(rad), angle: a, lines: wrapText(p.label, 14, 1) };
+		}
+	});
+	H = cy + R + pillH / 2 + 12;
+} else {
+	const x0 = 36;
+	const x1 = W - 36;
+	positions.forEach((p, i) => {
+		const x = positions.length > 1 ? x0 + ((x1 - x0) * i) / (positions.length - 1) : cx;
+		nodes[i] = { x, y: 64, angle: 0, lines: wrapText(p.label, 10, 1) };
+	});
+	H = 104;
+}
+// Small arrowheads along the ring between neighbouring ring positions (the cycle direction).
+const ringIdx = positions.map((_, i) => i).filter((i) => !positions[i].outside);
+const ringArrows =
+	variant === 'ring' && ringIdx.length > 1
+		? ringIdx.map((_, k) => {
+				const a = (((k + 0.5) * 360) / ringIdx.length) * (Math.PI / 180);
+				const x = cx + R * Math.sin(a);
+				const y = cy - R * Math.cos(a);
+				const deg = ((k + 0.5) * 360) / ringIdx.length + 90;
+				return { x, y, deg };
+			})
+		: [];
+
+const boostY = H + 8;
+if (boost) H = boostY + 72;
+
+const sliderX0 = nodes[0]?.x ?? 0;
+const sliderX1 = nodes[nodes.length - 1]?.x ?? 0;
+const labels = [...positions.map((p) => p.label), ...(boost ? [boost.label] : [])];
+---
+
+<figure
+	class={`diagram dial-selector dial-${variant} not-content`}
+	data-step-ms={stepMs}
+	data-count={labels.length}
+	data-order={JSON.stringify(order)}
+	data-knob={JSON.stringify(knobAt)}
+	data-nodes={JSON.stringify(nodes.map((n) => [n.x, n.y, n.angle]))}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	<svg viewBox={`0 0 ${W} ${H}`} role="group" aria-label={title}>
+		{
+			variant === 'ring' && (
+				<>
+					<circle class="dial-ring" cx={cx} cy={cy} r={R} />
+					{ringArrows.map((a) => (
+						<polygon
+							class="dial-ring-arrow"
+							points="-4,-4 4,0 -4,4"
+							transform={`translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) rotate(${a.deg})`}
+						/>
+					))}
+					<g class="dial-pointer" style={`transform-origin: ${cx}px ${cy}px`}>
+						<line x1={cx} y1={cy - 34} x2={cx} y2={cy - R + 22} />
+						<polygon points={`${cx},${cy - R + 16} ${cx - 6},${cy - R + 26} ${cx + 6},${cy - R + 26}`} />
+					</g>
+					{keyCap && (
+						<g class="dial-keycap">
+							<rect x={cx - 40} y={cy - 14} width="80" height="28" rx="6" />
+							<text x={cx} y={cy + 1} text-anchor="middle" dominant-baseline="middle">
+								{keyCap}
+							</text>
+						</g>
+					)}
+				</>
+			)
+		}
+		{
+			variant === 'slider' && (
+				<>
+					<line class="dial-track" x1={sliderX0} y1="64" x2={sliderX1} y2="64" />
+					<line
+						class="dial-track-fill"
+						x1={sliderX0}
+						y1="64"
+						x2={sliderX1}
+						y2="64"
+						style={`transform-origin: ${sliderX0}px 64px`}
+					/>
+				</>
+			)
+		}
+		{
+			positions.map((p, i) => {
+				const n = nodes[i];
+				return (
+					<g
+						class={`dial-pos${p.tone === 'warn' ? ' dial-warn' : ''}${p.outside ? ' dial-outside' : ''}`}
+						data-step={i}
+					>
+						{variant === 'ring' ? (
+							<>
+								<rect x={n.x - pillW / 2} y={n.y - pillH / 2} width={pillW} height={pillH} rx={pillH / 2} />
+								<text x={n.x} y={n.y + 1} text-anchor="middle" dominant-baseline="middle">
+									{n.lines[0]}
+								</text>
+								{p.note && (
+									<text
+										class="dial-note"
+										x={p.outside ? W - 4 : n.x}
+										y={n.y + pillH / 2 + 12}
+										text-anchor={p.outside ? 'end' : 'middle'}
+									>
+										{p.note}
+									</text>
+								)}
+							</>
+						) : (
+							<>
+								<circle class="dial-stop" cx={n.x} cy={n.y} r="5" />
+								<text class="dial-stop-label" x={n.x} y={n.y + 28} text-anchor="middle">
+									{n.lines[0]}
+								</text>
+								{p.badge && (
+									<>
+										<text class="dial-badge" x={n.x} y={n.y - 30} text-anchor="middle">
+											{p.badge}
+										</text>
+										<polygon class="dial-badge-mark" points={`${n.x - 4},${n.y - 24} ${n.x + 4},${n.y - 24} ${n.x},${n.y - 18}`} />
+									</>
+								)}
+							</>
+						)}
+					</g>
+				);
+			})
+		}
+		{
+			variant === 'slider' && (
+				<g class="dial-knob">
+					<circle cx={sliderX0} cy="64" r="11" />
+				</g>
+			)
+		}
+		{
+			boost && (
+				<g class="dial-boost" data-step={boostIndex}>
+					<rect class="dial-bubble" x="60" y={boostY + 18} width={W - 120} height="34" rx="12" />
+					<text class="dial-bubble-text" x={W / 2} y={boostY + 36} text-anchor="middle" dominant-baseline="middle">
+						{wrapText(boost.prompt, 34, 1)[0]}
+					</text>
+					<g class="dial-chip">
+						<rect x={W / 2 - 42} y={boostY} width="84" height="20" rx="10" />
+						<text x={W / 2} y={boostY + 11} text-anchor="middle" dominant-baseline="middle">
+							{boost.chip}
+						</text>
+					</g>
+					<text class="dial-boost-at" x={W - 60} y={boostY + 67} text-anchor="end">
+						this turn: {boost.at}
+					</text>
+				</g>
+			)
+		}
+	</svg>
+	<div class="dial-panels">
+		{
+			positions.map((p, i) => (
+				<div class={`dial-panel${p.tone === 'warn' ? ' dial-warn' : ''}`} data-panel={i}>
+					<p class="dial-panel-title">{p.label}</p>
+					{p.statusBar && <code class="dial-status">{p.statusBar}</code>}
+					<dl>
+						{Object.entries(p.readout).map(([k, v]) => (
+							<div>
+								<dt>{k}</dt>
+								<dd>{v}</dd>
+							</div>
+						))}
+					</dl>
+					{p.bars && (
+						<div class="dial-bars">
+							{p.bars.map((b) => (
+								<div class="dial-bar">
+									<span>{b.label}</span>
+									<span class="dial-bar-track">
+										<span class="dial-bar-fill" style={`width: ${Math.round(Math.min(1, Math.max(0, b.value)) * 100)}%`} />
+									</span>
+								</div>
+							))}
+							{barsCaption && <p class="dial-bars-caption">{barsCaption}</p>}
+						</div>
+					)}
+				</div>
+			))
+		}
+		{
+			boost && (
+				<div class="dial-panel" data-panel={boostIndex}>
+					<p class="dial-panel-title">
+						{boost.chip}: one turn at {boost.at}
+					</p>
+					<p>{boost.detail}</p>
+				</div>
+			)
+		}
+	</div>
+	<DiagramControls labels={labels} />
+	<ol class="diagram-details">
+		{
+			positions.map((p) => (
+				<li>
+					<strong>{p.label}.</strong>
+					{p.note && <> ({p.note})</>} {p.detail}
+					{p.statusBar && (
+						<>
+							{' '}
+							Status bar: <code>{p.statusBar}</code>.
+						</>
+					)}
+					{Object.entries(p.readout).map(([k, v]) => (
+						<>
+							{' '}
+							{k}: {sentence(v)}
+						</>
+					))}
+					{p.bars && (
+						<>
+							{' '}
+							{barsCaption ? `Bars (${barsCaption}): ` : 'Bars: '}
+							{p.bars.map((b) => `${b.label} ${Math.round(b.value * 100)}%`).join(', ')}.
+						</>
+					)}
+				</li>
+			))
+		}
+		{
+			boost && (
+				<li>
+					<strong>{boost.label}.</strong> {boost.detail}
+				</li>
+			)
+		}
+	</ol>
+</figure>
+
+<script>
+	import { createStepPlayer } from './stepPlayer';
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.dial-selector')) {
+		const ring = fig.classList.contains('dial-ring');
+		const order = JSON.parse(fig.dataset.order!) as number[];
+		const knobAt = JSON.parse(fig.dataset.knob!) as number[];
+		const nodes = JSON.parse(fig.dataset.nodes!) as [number, number, number][];
+		const positions = [...fig.querySelectorAll<SVGGElement>('.dial-pos')];
+		const panels = [...fig.querySelectorAll<HTMLElement>('.dial-panel')];
+		const pointer = fig.querySelector<SVGGElement>('.dial-pointer');
+		const keycap = fig.querySelector<SVGGElement>('.dial-keycap');
+		const knob = fig.querySelector<SVGGElement>('.dial-knob');
+		const fill = fig.querySelector<SVGLineElement>('.dial-track-fill');
+		const boost = fig.querySelector<SVGGElement>('.dial-boost');
+		const x0 = nodes[0][0];
+		const span = nodes[nodes.length - 1][0] - x0 || 1;
+		let angle = 0;
+
+		createStepPlayer(fig, {
+			count: Number(fig.dataset.count),
+			order,
+			onStep: (step, previous) => {
+				const pos = knobAt[step];
+				positions.forEach((p, i) => p.classList.toggle('selected', i === pos));
+				panels.forEach((p) => p.classList.toggle('active', Number(p.dataset.panel) === step));
+				boost?.classList.toggle('active', step === positions.length);
+				if (ring && pointer) {
+					// Turn the short way round.
+					const target = nodes[pos][2];
+					const delta = ((((target - angle) % 360) + 540) % 360) - 180;
+					angle += delta;
+					pointer.style.transform = `rotate(${angle}deg)`;
+					if (keycap && previous >= 0 && !fig.classList.contains('paused') && knobAt[previous] !== pos) {
+						keycap.classList.remove('press');
+						void keycap.getBoundingClientRect();
+						keycap.classList.add('press');
+					}
+				}
+				if (knob) knob.style.transform = `translateX(${nodes[pos][0] - x0}px)`;
+				if (fill) fill.style.transform = `scaleX(${(nodes[pos][0] - x0) / span})`;
+			},
+		});
+	}
+</script>

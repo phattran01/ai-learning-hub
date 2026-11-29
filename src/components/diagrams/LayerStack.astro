@@ -1,0 +1,381 @@
+---
+/**
+ * LayerStack: horizontal layers stacked top to bottom, in four variants.
+ *
+ * - `gate`: items in `drops` fall from the top and stop at the layer named in
+ *   `stopsAt` (e.g. permission rules: deny, ask, allow, then the mode).
+ * - `precedence`: each scenario in `scenarios` sets `values` on some layers; a
+ *   ball falls and stops at the first layer that has a value.
+ * - `map`: layers hold tiles with badges; each tiled layer lights in turn, then
+ *   each scenario pulses the tile it names (`tile`). `wrap` draws a dashed box
+ *   (e.g. plugins) around the tiled layers.
+ * - `reveal`: explicit `steps` light one layer each and set a small meter's
+ *   blocks (e.g. what progressive disclosure loads into context).
+ *
+ * Layers are referenced by label. Laid out in HTML (not SVG) so tiles, badges,
+ * and long labels wrap at phone width.
+ *
+ * Usage in MDX:
+ *   import LayerStack from '../../../components/diagrams/LayerStack.astro';
+ *   <LayerStack title="Rule evaluation" variant="gate"
+ *     layers={[{ label: 'deny', tone: 'red' }, { label: 'ask', tone: 'amber' }, { label: 'allow', tone: 'green' }, { label: 'fallback: permission mode' }]}
+ *     drops={[{ label: 'terraform apply -auto-approve', stopsAt: 'deny', outcome: 'blocked', detail: '...' }]} />
+ *   <LayerStack title="Which effort wins" variant="precedence"
+ *     layers={[{ label: 'CLAUDE_CODE_EFFORT_LEVEL' }, { label: '--effort flag' }, { label: 'model default' }]}
+ *     scenarios={[{ label: 'Flag set', values: { '--effort flag': 'low', 'model default': 'medium' }, detail: '...' }]} />
+ */
+import DiagramControls from './DiagramControls.astro';
+import type { Tone } from './layout';
+
+interface Tile {
+	label: string;
+	badges?: string[];
+	tone?: Tone;
+}
+interface Layer {
+	label: string;
+	detail?: string;
+	tiles?: Tile[];
+	tone?: Tone;
+}
+interface Drop {
+	label: string;
+	detail: string;
+	stopsAt: string;
+	/** Short result shown on the layer it stops at (e.g. "prompt you"). */
+	outcome?: string;
+	tone?: Tone;
+}
+interface Scenario {
+	label: string;
+	detail: string;
+	/** precedence: layer label → value. */
+	values?: Record<string, string>;
+	/** precedence: override the computed stopping layer. */
+	stopsAt?: string;
+	/** map: label of the tile to pulse. */
+	tile?: string;
+}
+interface MeterBlock {
+	label: string;
+	size: number;
+	tone?: Tone;
+}
+interface RevealStep {
+	label: string;
+	detail: string;
+	layer?: string;
+	meter?: MeterBlock[];
+}
+interface Props {
+	title: string;
+	variant: 'gate' | 'precedence' | 'map' | 'reveal';
+	layers: Layer[];
+	drops?: Drop[];
+	scenarios?: Scenario[];
+	steps?: RevealStep[];
+	/** map: a dashed box around the tiled layers. */
+	wrap?: { label: string; detail?: string; badges?: string[] };
+	/** A side note shown under the stack. */
+	aside?: string;
+	/** map: colour key, e.g. [{ tone: 'blue', label: 'model decides' }]. */
+	legend?: { tone: Tone; label: string }[];
+	/** reveal: meter label and capacity (same unit as block sizes). */
+	meter?: { label: string; capacity: number };
+	stepMs?: number;
+}
+
+const {
+	title,
+	variant,
+	layers,
+	drops = [],
+	scenarios = [],
+	steps: revealSteps = [],
+	wrap,
+	aside,
+	legend = [],
+	meter,
+	stepMs = 2800,
+} = Astro.props;
+
+const layerIndex = (label: string | undefined) => {
+	if (label === undefined) return -1;
+	const i = layers.findIndex((l) => l.label === label);
+	if (i < 0) throw new Error(`LayerStack "${title}": unknown layer "${label}"`);
+	return i;
+};
+const allTiles = layers.flatMap((l, li) => (l.tiles ?? []).map((t) => ({ ...t, layer: li })));
+const tileIndex = (label: string) => {
+	const i = allTiles.findIndex((t) => t.label === label);
+	if (i < 0) throw new Error(`LayerStack "${title}": unknown tile "${label}"`);
+	return i;
+};
+
+interface StepData {
+	label: string;
+	detail: string;
+	layer: number;
+	tone?: Tone;
+	chip?: string;
+	outcome?: string;
+	values?: string[];
+	tile?: number;
+	wrap?: boolean;
+	note?: string;
+	meter?: MeterBlock[];
+}
+
+let steps: StepData[] = [];
+if (variant === 'gate') {
+	steps = drops.map((d) => {
+		const layer = layerIndex(d.stopsAt);
+		return { label: d.label, detail: d.detail, layer, chip: d.label, outcome: d.outcome, tone: d.tone ?? layers[layer].tone };
+	});
+} else if (variant === 'precedence') {
+	steps = scenarios.map((s) => {
+		const values = layers.map((l) => s.values?.[l.label] ?? '');
+		const layer = s.stopsAt ? layerIndex(s.stopsAt) : values.findIndex((v) => v !== '');
+		return { label: s.label, detail: s.detail, layer, values, chip: layer >= 0 ? values[layer] : '?', outcome: 'wins' };
+	});
+} else if (variant === 'map') {
+	steps = [
+		...layers.flatMap((l, i) =>
+			l.tiles?.length ? [{ label: l.label, detail: l.detail ?? '', layer: i }] : [],
+		),
+		...(wrap ? [{ label: wrap.label, detail: wrap.detail ?? '', layer: -1, wrap: true }] : []),
+		...scenarios.map((s) => {
+			const tile = s.tile ? tileIndex(s.tile) : undefined;
+			return {
+				label: s.label,
+				detail: s.detail,
+				layer: tile !== undefined ? allTiles[tile].layer : -1,
+				tile,
+				note: s.tile ? `${s.label} → ${s.tile}` : s.label,
+			};
+		}),
+	];
+} else {
+	steps = revealSteps.map((s) => ({ label: s.label, detail: s.detail, layer: layerIndex(s.layer), meter: s.meter }));
+}
+
+const dropping = variant === 'gate' || variant === 'precedence';
+const tileLayers = layers.map((l, i) => i).filter((i) => layers[i].tiles?.length);
+const plainLayers = layers.map((l, i) => i).filter((i) => !layers[i].tiles?.length);
+const wrapped = variant === 'map' && wrap;
+const notes = steps.map((s) => s.note ?? '');
+const cap = meter?.capacity ?? 1;
+const pct = (n: number) => `${Math.max(0.6, Math.min(100, (n / cap) * 100)).toFixed(2)}%`;
+---
+
+<figure
+	class={`diagram layer-stack ls-${variant} not-content`}
+	data-step-ms={stepMs}
+	data-count={steps.length}
+	data-steps={JSON.stringify(steps.map(({ detail, ...rest }) => rest))}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	<div class="ls-stage">
+		{
+			wrapped ? (
+				<div class="ls-wrap" data-wrap>
+					<p class="ls-wrap-label">
+						{wrap!.label}
+						{wrap!.badges?.map((b) => (
+							<span class="ls-badge">{b}</span>
+						))}
+					</p>
+					{tileLayers.map((i) => (
+						<div class={`ls-layer tone-${layers[i].tone ?? 'neutral'}`} data-layer={i}>
+							<div class="ls-layer-head">
+								<span class="ls-layer-label">{layers[i].label}</span>
+							</div>
+							<div class="ls-tiles">
+								{(layers[i].tiles ?? []).map((t) => (
+									<div class={`ls-tile tone-${t.tone ?? 'neutral'}`} data-tile={allTiles.findIndex((y) => y.label === t.label && y.layer === i)}>
+										<span class="ls-tile-label">{t.label}</span>
+										{t.badges?.map((b) => (
+											<span class="ls-badge">{b}</span>
+										))}
+									</div>
+								))}
+							</div>
+						</div>
+					))}
+				</div>
+			) : null
+		}
+		{
+			layers.map((l, i) =>
+				wrapped && !plainLayers.includes(i) ? null : (
+					<div class={`ls-layer tone-${l.tone ?? 'neutral'}`} data-layer={i}>
+						<div class="ls-layer-head">
+							<span class="ls-layer-label">{l.label}</span>
+							{variant === 'precedence' && <span class="ls-value unset">unset</span>}
+							{dropping && <span class="ls-outcome" />}
+						</div>
+						{l.tiles?.length ? (
+							<div class="ls-tiles">
+								{l.tiles.map((t) => (
+									<div class={`ls-tile tone-${t.tone ?? 'neutral'}`} data-tile={allTiles.findIndex((y) => y.label === t.label && y.layer === i)}>
+										<span class="ls-tile-label">{t.label}</span>
+										{t.badges?.map((b) => (
+											<span class="ls-badge">{b}</span>
+										))}
+									</div>
+								))}
+							</div>
+						) : null}
+					</div>
+				),
+			)
+		}
+		{dropping && <div class="ls-drop" aria-hidden="true" />}
+	</div>
+	{
+		legend.length > 0 && (
+			<ul class="ls-legend" aria-label="Colour key">
+				{legend.map((k) => (
+					<li class={`tone-${k.tone}`}>{k.label}</li>
+				))}
+			</ul>
+		)
+	}
+	{aside && <p class="ls-aside">{aside}</p>}
+	{
+		variant === 'reveal' && meter && (
+			<div class="ls-meters" aria-hidden="true">
+				{steps.map((s, i) => (
+					<div class="ls-meter-state" data-note-step={i}>
+						<p class="ls-meter-label">{meter.label}</p>
+						<div class="ls-meter">
+							{(s.meter ?? []).map((b) => (
+								<span class={`ls-meter-block tone-${b.tone ?? 'accent'}`} style={`width: ${pct(b.size)}`} title={b.label} />
+							))}
+						</div>
+						<p class="ls-meter-list">{(s.meter ?? []).map((b) => b.label).join(' · ') || 'empty'}</p>
+					</div>
+				))}
+			</div>
+		)
+	}
+	{
+		notes.some(Boolean) && (
+			<div class="diagram-notes" aria-hidden="true">
+				{notes.map((n, i) =>
+					n ? (
+						<p class="diagram-note" data-note-step={i}>
+							{n}
+						</p>
+					) : null,
+				)}
+			</div>
+		)
+	}
+	<DiagramControls labels={steps.map((s) => s.label)} />
+	<ol class="diagram-details">
+		{
+			steps.map((s) => (
+				<li>
+					<strong>{s.label}.</strong>
+					{dropping && s.layer >= 0 && (
+						<>
+							{' '}
+							Stops at <em>{layers[s.layer].label}</em>
+							{s.outcome && variant === 'gate' ? ` (${s.outcome})` : ''}
+							{variant === 'precedence' ? ` with ${s.chip}` : ''}.
+						</>
+					)}{' '}
+					{s.detail}
+					{variant === 'map' && s.tile === undefined && s.layer >= 0 && layers[s.layer].tiles?.length ? (
+						<>
+							{' '}
+							Tiles:{' '}
+							{layers[s.layer]
+								.tiles!.map((t) => (t.badges?.length ? `${t.label} (${t.badges.join(', ')})` : t.label))
+								.join('; ')}
+							.
+						</>
+					) : null}
+				</li>
+			))
+		}
+	</ol>
+</figure>
+
+<script>
+	import { createStepPlayer } from './stepPlayer';
+
+	interface StepData {
+		label: string;
+		layer: number;
+		tone?: string;
+		chip?: string;
+		outcome?: string;
+		values?: string[];
+		tile?: number;
+		wrap?: boolean;
+	}
+
+	const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.layer-stack')) {
+		const steps = JSON.parse(fig.dataset.steps!) as StepData[];
+		const stage = fig.querySelector<HTMLElement>('.ls-stage')!;
+		const layerEls = new Map<number, HTMLElement>();
+		for (const el of fig.querySelectorAll<HTMLElement>('.ls-layer')) layerEls.set(Number(el.dataset.layer), el);
+		const tiles = [...fig.querySelectorAll<HTMLElement>('.ls-tile')];
+		const wrapEl = fig.querySelector<HTMLElement>('.ls-wrap');
+		const notes = [...fig.querySelectorAll<HTMLElement>('[data-note-step]')];
+		const drop = fig.querySelector<HTMLElement>('.ls-drop');
+		const sorted = [...layerEls.entries()].sort((a, b) => a[0] - b[0]).map(([, el]) => el);
+		let current: StepData = steps[0];
+
+		createStepPlayer(fig, {
+			count: steps.length,
+			onStep: (i) => {
+				current = steps[i];
+				for (const [li, el] of layerEls) {
+					el.classList.toggle('active', li === current.layer);
+					el.classList.remove('passed', 'stopped');
+					for (const t of ['red', 'amber', 'green', 'blue', 'purple', 'accent', 'neutral']) el.classList.remove(`stop-${t}`);
+					const value = el.querySelector<HTMLElement>('.ls-value');
+					if (value && current.values) {
+						const v = current.values[li] ?? '';
+						value.textContent = v || 'unset';
+						value.classList.toggle('unset', !v);
+					}
+					const outcome = el.querySelector<HTMLElement>('.ls-outcome');
+					if (outcome) outcome.textContent = '';
+				}
+				tiles.forEach((t) => t.classList.toggle('pulse', Number(t.dataset.tile) === current.tile));
+				wrapEl?.classList.toggle('active', !!current.wrap);
+				notes.forEach((n) => n.classList.toggle('active', Number(n.dataset.noteStep) === i));
+				if (drop) {
+					drop.textContent = current.chip ?? '';
+					drop.className = `ls-drop tone-${current.tone ?? 'accent'}`;
+				}
+			},
+			onFrame: (t, playing) => {
+				if (!drop) return;
+				const target = layerEls.get(current.layer);
+				const frac = t - Math.floor(t);
+				const p = playing ? clamp01(frac / 0.55) : 1;
+				const endY = target ? target.offsetTop + (target.offsetHeight - drop.offsetHeight) / 2 : stage.offsetHeight;
+				const y = -drop.offsetHeight + (endY + drop.offsetHeight) * (p * (2 - p));
+				drop.style.transform = `translateY(${y}px)`;
+				const center = y + drop.offsetHeight / 2;
+				sorted.forEach((el) => {
+					const li = Number(el.dataset.layer);
+					const passed = li < current.layer && center > el.offsetTop + el.offsetHeight;
+					el.classList.toggle('passed', passed);
+					const stopped = li === current.layer && p >= 1;
+					el.classList.toggle('stopped', stopped);
+					el.classList.toggle(`stop-${current.tone ?? 'accent'}`, stopped);
+					const outcome = el.querySelector<HTMLElement>('.ls-outcome');
+					if (outcome) outcome.textContent = stopped ? (current.outcome ?? '') : passed ? 'pass' : '';
+				});
+			},
+		});
+	}
+</script>

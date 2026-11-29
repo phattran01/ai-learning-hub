@@ -1,0 +1,435 @@
+---
+title: Component gallery
+description: Every animated diagram component with sample data from the M1 lesson specs, for checking layout, themes, and keyboard use.
+draft: true
+---
+
+import SequenceFlow from '../../../components/diagrams/SequenceFlow.astro';
+import ContextMeter from '../../../components/diagrams/ContextMeter.astro';
+import DialSelector from '../../../components/diagrams/DialSelector.astro';
+import LayerStack from '../../../components/diagrams/LayerStack.astro';
+import ComparisonMatrix from '../../../components/diagrams/ComparisonMatrix.astro';
+import FileTree from '../../../components/diagrams/FileTree.astro';
+
+This page is a draft: it appears in `astro dev` and is left out of production builds. Each component below uses sample data from the M1 lesson specs in `docs/plan/learning-pathway.md`. Check each one in light and dark mode, at phone width, with the keyboard, and with reduced motion turned on.
+
+## SequenceFlow
+
+### L0.1: the dbt walkthrough as lanes
+
+<SequenceFlow
+	title="One fix, lane by lane"
+	lanes={[
+		{ id: 'you', label: 'You' },
+		{ id: 'model', label: 'Claude (model)' },
+		{ id: 'cc', label: 'Claude Code (harness)' },
+		{ id: 'repo', label: 'Repo and warehouse' },
+	]}
+	messages={[
+		{ from: 'you', to: 'model', label: 'unique test on fct_orders fails; fix it' },
+		{ from: 'model', to: 'cc', label: 'Bash: dbt test --select fct_orders', phase: 'gather', detail: 'The model requests a tool call; it cannot run anything itself' },
+		{ from: 'cc', to: 'repo', label: 'runs the command', phase: 'gather' },
+		{ from: 'repo', to: 'cc', label: '1 failure: unique_fct_orders_order_id', kind: 'result', phase: 'gather', join: true },
+		{ from: 'cc', to: 'model', label: 'tool result', kind: 'result', phase: 'gather', join: true },
+		{ from: 'model', to: 'cc', label: 'Grep fct_orders', phase: 'gather' },
+		{ from: 'model', to: 'cc', label: 'Read fct_orders.sql', phase: 'gather', join: true },
+		{ from: 'model', to: 'cc', label: 'Read schema.yml', phase: 'gather', join: true },
+		{ from: 'you', to: 'model', label: 'the dupes come from order_items', kind: 'queued', detail: 'Typed without pressing Esc, so it waits and is read as soon as the current tool calls finish' },
+		{ from: 'model', to: 'cc', label: 'Edit fct_orders.sql', phase: 'act' },
+		{ from: 'model', to: 'cc', label: 'Bash: dbt build --select fct_orders+', phase: 'verify' },
+		{ from: 'cc', to: 'model', label: 'PASS', kind: 'result', phase: 'verify', join: true },
+		{ from: 'model', to: 'you', label: 'summary of the change' },
+	]}
+	notes={[
+		{ atStep: 2, text: 'The model only requests actions; the harness executes them.' },
+		{ atStep: 5, text: 'The queued message lands between tool calls, not mid-command.', tone: 'warn' },
+	]}
+/>
+
+### L1.2: plan mode with a mode band
+
+<SequenceFlow
+	title="Plan, review, then edit"
+	lanes={[
+		{ id: 'you', label: 'You' },
+		{ id: 'claude', label: 'Claude' },
+		{ id: 'plan', label: 'Plan subagent' },
+		{ id: 'repo', label: 'Repo' },
+	]}
+	band={[
+		{ fromStep: 1, label: 'plan (no source edits)', tone: 'neutral' },
+		{ fromStep: 8, label: 'manual (edits need approval)', tone: 'green' },
+	]}
+	messages={[
+		{ from: 'you', to: 'claude', label: '/plan move the bucket into a module…' },
+		{ from: 'claude', to: 'repo', label: 'Read main.tf' },
+		{ from: 'claude', to: 'repo', label: 'Grep aws_s3_bucket.raw', join: true },
+		{ from: 'claude', to: 'plan', label: 'find every reference' },
+		{ from: 'plan', to: 'claude', label: 'summary', kind: 'result', join: true },
+		{ from: 'claude', to: 'repo', label: 'terraform plan (read-only)', detail: 'Exploration: plan mode allows shell commands, not source edits' },
+		{ from: 'claude', to: 'you', label: 'plan with a Verification section' },
+		{ from: 'you', to: 'you', label: 'Ctrl+G: add terraform validate', detail: 'You edit the plan in your editor before approving' },
+		{ from: 'claude', to: 'you', label: 'approval menu: three options' },
+		{ from: 'you', to: 'claude', label: 'Yes, manually approve edits', join: true },
+		{ from: 'claude', to: 'repo', label: 'Edit files (each edit approved)' },
+		{ from: 'claude', to: 'repo', label: 'terraform plan' },
+		{ from: 'repo', to: 'claude', label: '0 to add, 0 to change, 0 to destroy', kind: 'result', join: true },
+	]}
+	notes={[{ atStep: 7, text: 'Shift+Tab here approves; press Esc to back out.', tone: 'warn' }]}
+/>
+
+## ContextMeter
+
+### L0.2: one session, from launch to `/compact`
+
+<ContextMeter
+	title="What fills the context window"
+	capacity={25000}
+	illustrative="illustrative (from the Claude Code docs example session)"
+	groups={[
+		{ id: 'startup', label: 'Startup', tone: 'blue' },
+		{ id: 'work', label: 'Conversation and reads', tone: 'amber' },
+		{ id: 'rule', label: 'Path-scoped rules', tone: 'amber', hatch: true },
+		{ id: 'summary', label: 'Compaction summary', tone: 'green' },
+		{ id: 'subagent', label: 'Subagent reads', tone: 'purple' },
+	]}
+	secondary={{ label: "Subagent's own window" }}
+	steps={[
+		{
+			label: 'Before you type',
+			detail: 'Everything here loads before your first prompt and is re-sent with every request.',
+			add: [
+				{ label: 'System prompt', tokens: 4200, group: 'startup' },
+				{ label: 'Auto memory', tokens: 680, group: 'startup' },
+				{ label: 'Environment info', tokens: 280, group: 'startup' },
+				{ label: 'MCP tool names', tokens: 120, group: 'startup' },
+				{ label: 'Skill descriptions', tokens: 450, group: 'startup' },
+				{ label: '~/.claude/CLAUDE.md', tokens: 320, group: 'startup' },
+				{ label: 'Project CLAUDE.md', tokens: 1800, group: 'startup' },
+			],
+		},
+		{ label: 'First prompt', detail: 'Your prompt is small next to the startup layer.', add: [{ label: 'Prompt', tokens: 45, group: 'work' }] },
+		{
+			label: 'As Claude works',
+			detail: 'File reads, rules that match those files, search results, edits, hook output, and test output pile up.',
+			add: [
+				{ label: 'Read auth.ts', tokens: 2400, group: 'work' },
+				{ label: 'Read tokens.ts', tokens: 1100, group: 'work' },
+				{ label: 'Rule api-conventions.md', tokens: 380, group: 'rule' },
+				{ label: 'Read middleware.ts', tokens: 1800, group: 'work' },
+				{ label: 'Read auth.test.ts', tokens: 1600, group: 'work' },
+				{ label: 'Rule testing.md', tokens: 290, group: 'rule' },
+				{ label: 'Search', tokens: 600, group: 'work' },
+				{ label: 'Analysis', tokens: 800, group: 'work' },
+				{ label: 'Edit', tokens: 400, group: 'work' },
+				{ label: 'Formatter hook', tokens: 120, group: 'work' },
+				{ label: 'Edit', tokens: 600, group: 'work' },
+				{ label: 'Hook', tokens: 100, group: 'work' },
+				{ label: 'Test output', tokens: 1200, group: 'work' },
+				{ label: 'Summary', tokens: 400, group: 'work' },
+			],
+		},
+		{
+			label: 'Follow-up with a subagent',
+			detail: "The subagent reads in its own window; only the call, its summary, and Claude's response enter the main window.",
+			add: [
+				{ label: 'Subagent work', tokens: 9890, group: 'subagent', meter: 'secondary' },
+				{ label: 'Follow-up prompt', tokens: 40, group: 'work' },
+				{ label: 'Subagent call', tokens: 80, group: 'work' },
+				{ label: 'Subagent summary', tokens: 420, group: 'work' },
+				{ label: 'Response', tokens: 1200, group: 'work' },
+			],
+		},
+		{
+			label: 'End of session',
+			detail: 'A shell command and a skill body add the last few segments.',
+			add: [
+				{ label: '!git status', tokens: 180, group: 'work' },
+				{ label: 'Skill body', tokens: 620, group: 'work' },
+			],
+		},
+		{
+			label: '/compact',
+			detail: 'The conversation collapses into a summary. Startup content stays, recent files and the skill body come back, and path-scoped rules are gone until a matching file is touched again.',
+			collapse: { groups: ['work', 'rule'], into: { label: 'Summary', tokens: 1725, group: 'summary' } },
+			restore: [
+				{ label: 'auth.ts', tokens: 2400, group: 'work' },
+				{ label: 'tokens.ts', tokens: 1100, group: 'work' },
+				{ label: 'middleware.ts', tokens: 1800, group: 'work' },
+				{ label: 'auth.test.ts', tokens: 1600, group: 'work' },
+				{ label: 'Skill body', tokens: 620, group: 'work' },
+			],
+			banner: { text: 'Compaction keeps startup content and drops path-scoped rules.' },
+		},
+	]}
+/>
+
+## DialSelector
+
+### L0.3: permission modes (ring)
+
+<DialSelector
+	title="Permission modes and Shift+Tab"
+	variant="ring"
+	keyCap="Shift+Tab"
+	positions={[
+		{ label: 'Manual', statusBar: '⏸ manual mode on', readout: { 'Runs without asking': 'Reads in working directories and actions that need no approval.', 'Still asks': 'Edits and most commands.', 'Use it for': 'Unfamiliar repos and risky work.' } },
+		{ label: 'Accept edits', statusBar: '⏵⏵ accept edits on', readout: { 'Runs without asking': 'Reads, file edits, and common filesystem commands (mkdir, touch, mv, cp).', 'Still asks': 'Other shell commands.', 'Use it for': 'Iterating on code you will review in the diff.' } },
+		{ label: 'Plan', statusBar: '⏸ plan mode on', readout: { 'Runs without asking': 'Reads (plus classifier-approved commands when auto mode is available).', 'Still asks': 'No source edits until you approve a plan.', 'Use it for': 'Multi-file changes and anything with remote consequences.' } },
+		{ label: 'Bypass', tone: 'warn', statusBar: '⏵⏵ bypass permissions on', note: 'only if enabled', readout: { 'Runs without asking': 'Everything.', 'Still asks': 'Ask rules still apply.', 'Use it for': 'Isolated containers or VMs only.' } },
+		{ label: 'Auto', statusBar: '⏵⏵ auto mode on', readout: { 'Runs without asking': 'Everything, with a classifier reviewing actions and blocking risky ones.', 'Still asks': 'Whatever the classifier blocks.', 'Use it for': 'Fewer prompts; it does not guarantee safety.' } },
+		{ label: "Don't ask", outside: true, note: 'not in Shift+Tab cycle', statusBar: "⏵⏵ don't ask on", readout: { 'Runs without asking': 'Only pre-approved tools and no-approval actions.', 'Denied': 'Anything that would prompt.', 'Use it for': 'Locked-down CI (--permission-mode dontAsk).' } },
+	]}
+	sequence={['Auto', 'Manual', 'Accept edits', 'Plan', 'Bypass']}
+/>
+
+### L0.4: effort levels (slider) with an `ultrathink` boost
+
+<DialSelector
+	title="Effort is a dial per task"
+	variant="slider"
+	barsCaption="illustrative"
+	positions={[
+		{ label: 'low', readout: { 'Good for': 'Renaming a column across 12 staging models you will review anyway.' }, bars: [{ label: 'Reasoning depth', value: 0.15 }, { label: 'Latency', value: 0.15 }, { label: 'Tokens', value: 0.15 }] },
+		{ label: 'medium', badge: 'default', readout: { 'Good for': 'Everyday work; the Claude Code default for current models.' }, bars: [{ label: 'Reasoning depth', value: 0.35 }, { label: 'Latency', value: 0.35 }, { label: 'Tokens', value: 0.35 }] },
+		{ label: 'high', readout: { 'Good for': 'Changing a source column type and finding every reader.' }, bars: [{ label: 'Reasoning depth', value: 0.6 }, { label: 'Latency', value: 0.6 }, { label: 'Tokens', value: 0.6 }] },
+		{ label: 'xhigh', readout: { 'Good for': 'A flaky test or a bug in code you did not write.' }, bars: [{ label: 'Reasoning depth', value: 0.8 }, { label: 'Latency', value: 0.8 }, { label: 'Tokens', value: 0.8 }] },
+		{ label: 'max', readout: { 'Good for': 'Hard problems Claude works on alone.', 'Watch out': 'May overthink ordinary tasks.' }, bars: [{ label: 'Reasoning depth', value: 1 }, { label: 'Latency', value: 1 }, { label: 'Tokens', value: 1 }] },
+	]}
+	sequence={['low', 'medium', 'high', 'xhigh', 'max', 'xhigh', 'high', 'medium']}
+	boost={{
+		chip: 'ultrathink',
+		prompt: 'Will this clustering key help?',
+		at: 'xhigh',
+		knob: 'medium',
+		label: 'ultrathink for one turn',
+		detail: 'Adding ultrathink to one prompt raises that turn (to xhigh in the terminal, VS Code, and desktop) while the session stays at medium.',
+	}}
+/>
+
+## LayerStack
+
+### L0.3: rule evaluation (gate)
+
+<LayerStack
+	title="Deny, then ask, then allow"
+	variant="gate"
+	layers={[
+		{ label: 'deny', tone: 'red' },
+		{ label: 'ask', tone: 'amber' },
+		{ label: 'allow', tone: 'green' },
+		{ label: 'fallback: permission mode', tone: 'neutral' },
+	]}
+	drops={[
+		{ label: 'terraform apply -auto-approve', stopsAt: 'deny', outcome: 'blocked', detail: 'Matches deny Bash(terraform apply *), checked first.' },
+		{ label: 'snowsql -q "select 1"', stopsAt: 'ask', outcome: 'prompt you', detail: 'No deny matches; ask Bash(snowsql *) does, so Claude asks you.' },
+		{ label: 'dbt test --select fct_orders', stopsAt: 'allow', outcome: 'runs', detail: 'Passes deny and ask; allow Bash(dbt test *) lets it run.' },
+		{ label: 'python scripts/check.py', stopsAt: 'fallback: permission mode', outcome: 'mode decides', tone: 'blue', detail: 'No rule matches, so the permission mode decides.' },
+	]}
+/>
+
+### L0.4: effort precedence
+
+<LayerStack
+	title="The first set layer wins"
+	variant="precedence"
+	layers={[
+		{ label: 'env var CLAUDE_CODE_EFFORT_LEVEL' },
+		{ label: 'session (/effort)' },
+		{ label: '--effort flag' },
+		{ label: 'settings (effortLevel)' },
+		{ label: 'model default' },
+	]}
+	aside="Skill or subagent frontmatter (effort:) applies only while that skill or subagent runs."
+	scenarios={[
+		{ label: 'Flag and settings set', values: { '--effort flag': 'low', 'settings (effortLevel)': 'high', 'model default': 'medium' }, detail: 'Nothing in the session and no env var, so the flag wins over settings.' },
+		{ label: 'Env var exported', values: { 'env var CLAUDE_CODE_EFFORT_LEVEL': 'xhigh', '--effort flag': 'low', 'settings (effortLevel)': 'high', 'model default': 'medium' }, detail: 'An exported env var silently overrides everything below it.' },
+	]}
+/>
+
+### L0.5: the extension map
+
+<LayerStack
+	title="The extension map"
+	variant="map"
+	legend={[
+		{ tone: 'blue', label: 'model decides' },
+		{ tone: 'amber', label: 'harness enforces' },
+		{ tone: 'neutral', label: 'connection' },
+	]}
+	wrap={{ label: 'Plugins', badges: ['packaging'], detail: 'A plugin packages skills, subagents, hooks, and MCP servers for reuse in other repos.' }}
+	layers={[
+		{
+			label: 'Always on',
+			detail: 'Loaded at session start and paid on every request.',
+			tiles: [
+				{ label: 'CLAUDE.md', tone: 'blue', badges: ['session start', 'every request'] },
+				{ label: 'Rules', tone: 'blue', badges: ['session start', 'every request'] },
+				{ label: 'Output style', tone: 'blue', badges: ['session start', 'every request'] },
+			],
+		},
+		{
+			label: 'On demand',
+			detail: 'Small at start, loaded when used.',
+			tiles: [
+				{ label: 'Skills', tone: 'blue', badges: ['on use', 'low'] },
+				{ label: 'MCP tools', tone: 'neutral', badges: ['on use', 'low'] },
+				{ label: 'Subagents', tone: 'blue', badges: ['on use', 'isolated'] },
+				{ label: 'Dynamic workflows', tone: 'blue', badges: ['on use', 'isolated'] },
+			],
+		},
+		{
+			label: 'On events',
+			detail: 'Fired by the harness every time; zero context unless they return output.',
+			tiles: [{ label: 'Hooks', tone: 'amber', badges: ['on event', 'zero'] }],
+		},
+		{ label: 'Harness: built-in tools, permissions, context management' },
+		{ label: 'Model (Claude Opus 5.5)' },
+	]}
+	scenarios={[
+		{ label: 'A convention Claude gets wrong twice', tile: 'CLAUDE.md', detail: 'Write it down once in CLAUDE.md.' },
+		{ label: 'The same playbook pasted three times', tile: 'Skills', detail: 'Make it a skill.' },
+		{ label: 'Copying data from a tab Claude cannot see', tile: 'MCP tools', detail: 'Connect an MCP server.' },
+		{ label: 'A side task floods the conversation', tile: 'Subagents', detail: 'Delegate it to a subagent.' },
+		{ label: 'Something must happen every time', tile: 'Hooks', detail: 'Use a hook: it is a guarantee, not a judgment.' },
+	]}
+/>
+
+### L1.3: progressive disclosure (reveal)
+
+<LayerStack
+	title="What a skill loads, and when"
+	variant="reveal"
+	meter={{ label: 'Context (sizes illustrative)', capacity: 12000 }}
+	layers={[
+		{ label: 'Tier 1: description (always in context, small)', tone: 'blue' },
+		{ label: 'Tier 2: SKILL.md body (on invocation)', tone: 'blue' },
+		{ label: 'Tier 3: supporting files and scripts (on demand)', tone: 'neutral' },
+	]}
+	steps={[
+		{ label: 'Session start', layer: 'Tier 1: description (always in context, small)', detail: 'Five skill descriptions enter context as thin slivers.', meter: [{ label: 'descriptions ×5', size: 500, tone: 'blue' }] },
+		{ label: 'You type /dbt-model-review fct_orders', layer: 'Tier 2: SKILL.md body (on invocation)', detail: 'Before Claude sees the body, !`dbt ls --select fct_orders+` runs and its output (three model names) replaces the placeholder.', meter: [{ label: 'descriptions ×5', size: 500, tone: 'blue' }] },
+		{ label: 'Body loads', layer: 'Tier 2: SKILL.md body (on invocation)', detail: 'The body, with the injected output, drops into context and stays for later turns.', meter: [{ label: 'descriptions ×5', size: 500, tone: 'blue' }, { label: 'SKILL.md body + dbt ls output', size: 6500, tone: 'accent' }] },
+		{ label: 'A question about incremental models', layer: 'Tier 3: supporting files and scripts (on demand)', detail: 'Only now does Claude open reference.md.', meter: [{ label: 'descriptions ×5', size: 500, tone: 'blue' }, { label: 'SKILL.md body + dbt ls output', size: 6500, tone: 'accent' }, { label: 'reference.md', size: 2000, tone: 'purple' }] },
+		{ label: 'Compaction', layer: 'Tier 2: SKILL.md body (on invocation)', detail: 'The invoked body is re-attached capped at its first 5,000 tokens, so important instructions go first.', meter: [{ label: 'descriptions ×5', size: 500, tone: 'blue' }, { label: 'body: first 5,000 tokens', size: 5000, tone: 'accent' }] },
+	]}
+/>
+
+## ComparisonMatrix
+
+### L0.5: trigger → add
+
+<ComparisonMatrix
+	title="When to add each extension"
+	rowHeader="Trigger"
+	columns={['Add']}
+	rows={[
+		{ label: 'A convention Claude gets wrong twice', cells: ['CLAUDE.md'], detail: 'Persistent context, loaded every session.' },
+		{ label: 'The same starting prompt typed again and again', cells: ['User-invocable skill'], detail: 'Type /name instead.' },
+		{ label: 'The same playbook pasted three times', cells: ['Skill'], detail: 'Loaded only when relevant.' },
+		{ label: 'Copying data from a browser tab Claude cannot see', cells: ['MCP server'], detail: 'Gives Claude the connection directly.' },
+		{ label: 'A side task floods the conversation', cells: ['Subagent'], detail: 'It works in its own window and returns a summary.' },
+		{ label: 'Something must happen every time', cells: ['Hook'], detail: 'Enforced by the harness, not judged by the model.' },
+		{ label: 'A second repo needs the same setup', cells: ['Plugin'], detail: 'Packages the setup for reuse.' },
+	]}
+/>
+
+### L1.3: invocation control
+
+<ComparisonMatrix
+	title="Who can invoke a skill"
+	rowHeader="Frontmatter"
+	columns={['You can type /name', 'Claude can invoke', 'Description in context', 'Use for']}
+	rows={[
+		{ label: '(default)', cells: ['Yes', 'Yes', 'Yes', 'Reference knowledge and everyday workflows'], detail: 'Claude may load it when relevant, and you can type /name.' },
+		{ label: 'disable-model-invocation: true', code: true, cells: ['Yes', 'No', 'No', 'Side effects: deploys, backfills'], detail: 'Only you can start it; its description is not in context.' },
+		{ label: 'user-invocable: false', code: true, cells: ['No', 'Yes', 'Yes', 'Background knowledge Claude applies'], detail: 'Hidden from the / menu; only Claude invokes it.' },
+	]}
+/>
+
+## FileTree
+
+### L1.1: which instruction files load, and when
+
+<FileTree
+	title="Which instruction files load"
+	nodes={[
+		{ path: '~/.claude/CLAUDE.md' },
+		{ path: '~/.claude/projects/<repo>/memory/MEMORY.md' },
+		{ path: 'repo/CLAUDE.md' },
+		{ path: 'repo/CLAUDE.local.md' },
+		{ path: 'repo/AGENTS.md' },
+		{ path: 'repo/.claude/rules/dbt-marts.md', badge: 'paths: models/marts/**' },
+		{ path: 'repo/models/marts/CLAUDE.md' },
+		{ path: 'repo/models/marts/fct_orders.sql' },
+		{ path: 'repo/lambdas/handler.py' },
+	]}
+	steps={[
+		{
+			label: 'Launch at repo root',
+			detail: 'Files load from the filesystem root down to the working directory and are concatenated, not overridden.',
+			states: {
+				'~/.claude/CLAUDE.md': 'loaded',
+				'repo/CLAUDE.md': 'loaded',
+				'repo/CLAUDE.local.md': 'loaded',
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 'loaded',
+				'repo/AGENTS.md': 'skipped',
+			},
+			order: {
+				'~/.claude/CLAUDE.md': 1,
+				'repo/CLAUDE.md': 2,
+				'repo/CLAUDE.local.md': 3,
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 4,
+			},
+			tags: {
+				'repo/CLAUDE.local.md': 'appended after',
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 'first 200 lines / 25 KB',
+				'repo/AGENTS.md': 'skipped: a CLAUDE.md exists',
+			},
+		},
+		{
+			label: 'Claude opens fct_orders.sql',
+			detail: 'The nested CLAUDE.md and the matching path-scoped rule load only now.',
+			states: { 'repo/models/marts/CLAUDE.md': 'ondemand', 'repo/.claude/rules/dbt-marts.md': 'ondemand', 'repo/models/marts/fct_orders.sql': 'loaded' },
+			tags: { 'repo/models/marts/fct_orders.sql': 'read' },
+		},
+		{
+			label: '/compact',
+			detail: 'On-demand files are summarized away; startup files are re-injected from disk.',
+			states: {
+				'repo/models/marts/CLAUDE.md': 'summarized',
+				'repo/.claude/rules/dbt-marts.md': 'summarized',
+				'~/.claude/CLAUDE.md': 'reinjected',
+				'repo/CLAUDE.md': 'reinjected',
+				'repo/CLAUDE.local.md': 'reinjected',
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 'reinjected',
+			},
+			tags: {
+				'repo/CLAUDE.local.md': 're-injected from disk',
+				'~/.claude/CLAUDE.md': 're-injected from disk',
+				'repo/CLAUDE.md': 're-injected from disk',
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 're-injected from disk',
+			},
+		},
+		{
+			label: 'Switch: CLAUDE.md contains @AGENTS.md',
+			detail: 'With an import (not a link), AGENTS.md loads at launch together with the CLAUDE.md that imports it.',
+			reset: true,
+			states: {
+				'~/.claude/CLAUDE.md': 'loaded',
+				'repo/CLAUDE.md': 'loaded',
+				'repo/AGENTS.md': 'loaded',
+				'repo/CLAUDE.local.md': 'loaded',
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 'loaded',
+			},
+			order: {
+				'~/.claude/CLAUDE.md': 1,
+				'repo/CLAUDE.md': 2,
+				'repo/AGENTS.md': 2,
+				'repo/CLAUDE.local.md': 3,
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 4,
+			},
+			tags: { 'repo/AGENTS.md': 'imported by CLAUDE.md' },
+		},
+	]}
+/>

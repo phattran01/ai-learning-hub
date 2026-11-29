@@ -1,0 +1,213 @@
+---
+/**
+ * FileTree: a directory tree whose files change state step by step (loaded,
+ * skipped, loaded on demand, summarized, re-injected), with numbered load-order
+ * badges and a short tag per file. Built from a flat list of paths; folders are
+ * created from the path segments, and single-child folder chains are merged.
+ *
+ * Steps are cumulative: each step's `states`, `order`, and `tags` (keyed by the
+ * full path as written in `nodes`) are merged onto the previous step's. Set
+ * `reset: true` to start a step from a clean tree. A tag of '' clears it; a file
+ * with no tag shows its state's name.
+ *
+ * Usage in MDX:
+ *   import FileTree from '../../../components/diagrams/FileTree.astro';
+ *   <FileTree
+ *     title="Which instruction files load"
+ *     nodes={[{ path: '~/.claude/CLAUDE.md' }, { path: 'repo/CLAUDE.md' }, { path: 'repo/AGENTS.md' }]}
+ *     steps={[
+ *       { label: 'Launch', detail: '...',
+ *         states: { '~/.claude/CLAUDE.md': 'loaded', 'repo/CLAUDE.md': 'loaded', 'repo/AGENTS.md': 'skipped' },
+ *         order: { '~/.claude/CLAUDE.md': 1, 'repo/CLAUDE.md': 2 },
+ *         tags: { 'repo/AGENTS.md': 'skipped: a CLAUDE.md exists' } },
+ *     ]}
+ *   />
+ */
+import DiagramControls from './DiagramControls.astro';
+
+type State = 'idle' | 'loaded' | 'skipped' | 'ondemand' | 'summarized' | 'reinjected';
+interface TreeNodeInput {
+	path: string;
+	/** Static note shown next to the file (e.g. "paths: models/marts/**"). */
+	badge?: string;
+}
+interface Step {
+	label: string;
+	detail: string;
+	states?: Record<string, State>;
+	order?: Record<string, number>;
+	tags?: Record<string, string>;
+	reset?: boolean;
+}
+interface Props {
+	title: string;
+	nodes: TreeNodeInput[];
+	steps: Step[];
+	stepMs?: number;
+}
+
+const { title, nodes, steps, stepMs = 3200 } = Astro.props;
+
+const stateName: Record<State, string> = {
+	idle: '',
+	loaded: 'loaded',
+	skipped: 'skipped',
+	ondemand: 'loaded on demand',
+	summarized: 'summarized',
+	reinjected: 're-injected',
+};
+
+for (const s of steps) {
+	for (const key of [...Object.keys(s.states ?? {}), ...Object.keys(s.order ?? {}), ...Object.keys(s.tags ?? {})]) {
+		if (!nodes.some((n) => n.path === key)) throw new Error(`FileTree "${title}": step "${s.label}" names unknown path "${key}"`);
+	}
+}
+
+// Build the folder tree from the paths.
+interface Dir {
+	name: string;
+	dirs: Map<string, Dir>;
+	files: TreeNodeInput[];
+	order: (string | TreeNodeInput)[];
+}
+const newDir = (name: string): Dir => ({ name, dirs: new Map(), files: [], order: [] });
+const root = newDir('');
+for (const n of nodes) {
+	const parts = n.path.split('/');
+	let d = root;
+	for (const part of parts.slice(0, -1)) {
+		if (!d.dirs.has(part)) {
+			d.dirs.set(part, newDir(part));
+			d.order.push(part);
+		}
+		d = d.dirs.get(part)!;
+	}
+	d.files.push(n);
+	d.order.push(n);
+}
+
+interface Row {
+	kind: 'dir' | 'file';
+	name: string;
+	depth: number;
+	path?: string;
+	badge?: string;
+}
+const rows: Row[] = [];
+const walk = (d: Dir, depth: number) => {
+	for (const item of d.order) {
+		if (typeof item === 'string') {
+			let sub = d.dirs.get(item)!;
+			let name = item;
+			// Merge chains like projects/<repo>/memory into one row.
+			while (sub.files.length === 0 && sub.dirs.size === 1) {
+				const [only] = sub.dirs.values();
+				name = `${name}/${only.name}`;
+				sub = only;
+			}
+			rows.push({ kind: 'dir', name: `${name}/`, depth });
+			walk(sub, depth + 1);
+		} else {
+			rows.push({ kind: 'file', name: item.path.split('/').pop()!, depth, path: item.path, badge: item.badge });
+		}
+	}
+};
+walk(root, 0);
+
+// Replay the steps so each step carries the full state of every file.
+interface FileState {
+	state: State;
+	order?: number;
+	tag?: string;
+}
+let current: Record<string, FileState> = {};
+const frames = steps.map((s) => {
+	if (s.reset) current = {};
+	const next: Record<string, FileState> = {};
+	for (const n of nodes) next[n.path] = { ...(current[n.path] ?? { state: 'idle' }) };
+	for (const [p, st] of Object.entries(s.states ?? {})) next[p].state = st;
+	for (const [p, o] of Object.entries(s.order ?? {})) next[p].order = o;
+	for (const [p, t] of Object.entries(s.tags ?? {})) next[p].tag = t;
+	current = next;
+	return next;
+});
+const shownTag = (f: FileState) => (f.tag !== undefined && f.tag !== '' ? f.tag : stateName[f.state]);
+// Text for the details list: the files each step changed.
+const changes = steps.map((s, i) => {
+	const touched = new Set([...Object.keys(s.states ?? {}), ...Object.keys(s.order ?? {}), ...Object.keys(s.tags ?? {})]);
+	return [...touched].map((p) => {
+		const f = frames[i][p];
+		const tag = shownTag(f);
+		return `${p}${f.order !== undefined ? ` (${f.order})` : ''}${tag ? `: ${tag}` : ''}`;
+	});
+});
+const clientFrames = frames.map((fr) =>
+	Object.fromEntries(Object.entries(fr).map(([p, f]) => [p, [f.state, f.order ?? null, shownTag(f)]])),
+);
+---
+
+<figure
+	class="diagram file-tree not-content"
+	data-step-ms={stepMs}
+	data-count={steps.length}
+	data-frames={JSON.stringify(clientFrames)}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	<ul class="ft-tree" aria-hidden="true">
+		{
+			rows.map((r) => (
+				<li class={`ft-row ft-${r.kind} state-idle`} data-path={r.path} style={`--depth: ${r.depth}`}>
+					{r.kind === 'dir' ? (
+						<svg class="ft-icon" viewBox="0 0 16 16" aria-hidden="true">
+							<path d="M1.5 3.5h4.5l1.5 1.5h7v8h-13z" />
+						</svg>
+					) : (
+						<svg class="ft-icon" viewBox="0 0 16 16" aria-hidden="true">
+							<path d="M3.5 1.5h6l3 3v10h-9z" />
+						</svg>
+					)}
+					<span class="ft-name">{r.name}</span>
+					{r.badge && <code class="ft-badge">{r.badge}</code>}
+					{r.kind === 'file' && <span class="ft-order" />}
+					{r.kind === 'file' && <span class="ft-tag" />}
+				</li>
+			))
+		}
+	</ul>
+	<DiagramControls labels={steps.map((s) => s.label)} />
+	<ol class="diagram-details">
+		{
+			steps.map((s, i) => (
+				<li>
+					<strong>{s.label}.</strong> {s.detail}
+					{changes[i].length > 0 && <> Files: {changes[i].join('; ')}.</>}
+				</li>
+			))
+		}
+	</ol>
+</figure>
+
+<script>
+	import { createStepPlayer } from './stepPlayer';
+
+	type Frame = Record<string, [string, number | null, string]>;
+	const STATES = ['idle', 'loaded', 'skipped', 'ondemand', 'summarized', 'reinjected'];
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.file-tree')) {
+		const frames = JSON.parse(fig.dataset.frames!) as Frame[];
+		const rows = [...fig.querySelectorAll<HTMLElement>('.ft-file')];
+
+		createStepPlayer(fig, {
+			count: frames.length,
+			onStep: (i) => {
+				const f = frames[i];
+				for (const row of rows) {
+					const [state, order, tag] = f[row.dataset.path!];
+					for (const s of STATES) row.classList.toggle(`state-${s}`, s === state);
+					row.querySelector('.ft-order')!.textContent = order === null ? '' : String(order);
+					row.querySelector('.ft-tag')!.textContent = tag;
+				}
+			},
+		});
+	}
+</script>

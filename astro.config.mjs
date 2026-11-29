@@ -26,6 +26,16 @@ export default defineConfig({
 					label: 'Courses',
 					items: [
 						{ label: 'Course catalog', slug: 'courses' },
+						{
+							label: '0. Foundations',
+							collapsed: true,
+							items: [{ autogenerate: { directory: 'courses/foundations' } }],
+						},
+						{
+							label: '1. Claude Code workflows',
+							collapsed: true,
+							items: [{ autogenerate: { directory: 'courses/claude-code-workflows' } }],
+						},
 					],
 				},
 				{
