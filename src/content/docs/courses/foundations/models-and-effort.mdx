@@ -1,0 +1,249 @@
+---
+title: Models and effort levels
+description: Pick a model and an effort level per task, know which setting wins when several are set, and use ultrathink for a single hard turn.
+sidebar:
+  order: 4
+---
+
+import DialSelector from '../../../../components/diagrams/DialSelector.astro';
+import LayerStack from '../../../../components/diagrams/LayerStack.astro';
+
+**Time:** about 60 minutes. **Before this:** [The agentic loop](../agentic-loop/).
+
+Two settings shape every Claude Code session: which **model** runs, and at what **effort level**. The model sets the ceiling. Effort sets how hard the model works toward it on each turn: how much it thinks, how many tool calls it makes, how much it checks. This lesson covers both, and the rules for which setting wins when you have set more than one.
+
+Facts on this page were checked against the official documentation on 2026-11-29. Model names and defaults change often; the [Sources](#sources) section links the pages to recheck.
+
+## Objectives
+
+By the end of this lesson you can:
+
+1. Name the model aliases and what they resolve to on the Anthropic API.
+2. Choose an effort level for three different data tasks and justify it.
+3. Predict the effective effort level when an environment variable, `/effort`, a flag, and settings disagree.
+4. Set model and effort per subagent or skill in frontmatter.
+
+## Effort is a dial per task
+
+Watch the knob move from `low` to `max` and back. Each stop shows a data task it suits. The bars are illustrative: they show direction, not measured numbers. The last step shows `ultrathink`: one prompt gets a deeper turn while the session stays at `medium`.
+
+<DialSelector
+	title="Effort is a dial per task"
+	variant="slider"
+	barsCaption="illustrative"
+	positions={[
+		{ label: 'low', readout: { 'Good for': 'Renaming a column across 12 staging models you will review anyway.' }, bars: [{ label: 'Reasoning depth', value: 0.15 }, { label: 'Latency', value: 0.15 }, { label: 'Tokens', value: 0.15 }] },
+		{ label: 'medium', badge: 'Claude Code default', readout: { 'Good for': 'Everyday feature work with a clear scope. The Claude Code default for Fable 5.2, Opus 5.5, Sonnet 5.5, and Haiku 5.5.' }, bars: [{ label: 'Reasoning depth', value: 0.35 }, { label: 'Latency', value: 0.35 }, { label: 'Tokens', value: 0.35 }] },
+		{ label: 'high', readout: { 'Good for': 'Changing a source column type and finding every reader: dbt refs, Airflow SQL, a Spark job, a Snowflake view.' }, bars: [{ label: 'Reasoning depth', value: 0.6 }, { label: 'Latency', value: 0.6 }, { label: 'Tokens', value: 0.6 }] },
+		{ label: 'xhigh', readout: { 'Good for': 'A flaky Airflow test, or a bug in a Spark job you did not write.' }, bars: [{ label: 'Reasoning depth', value: 0.8 }, { label: 'Latency', value: 0.8 }, { label: 'Tokens', value: 0.8 }] },
+		{ label: 'max', tone: 'warn', readout: { 'Good for': 'A hard problem Claude works through alone, such as hunting for a security hole in your IAM policies.', 'Watch out': 'May overthink ordinary tasks: you pay more for an answer that may be no better than high.' }, bars: [{ label: 'Reasoning depth', value: 1 }, { label: 'Latency', value: 1 }, { label: 'Tokens', value: 1 }] },
+	]}
+	sequence={['low', 'medium', 'high', 'xhigh', 'max', 'xhigh', 'high', 'medium']}
+	boost={{
+		chip: 'ultrathink',
+		prompt: 'Will this clustering key help?',
+		at: 'xhigh',
+		knob: 'medium',
+		label: 'ultrathink for one turn',
+		detail: 'Adding ultrathink to one prompt asks for deeper reasoning on that turn only (in the terminal, VS Code, and the desktop app it raises the turn to xhigh). The session setting stays at medium.',
+	}}
+/>
+
+**Notice:** effort is a setting you move per task, and `ultrathink` is a one-turn boost that leaves the setting alone.
+
+## Concepts
+
+### Models and aliases
+
+You rarely type a full model ID. Claude Code accepts **aliases** that point at the current model of each line. On the Anthropic API they resolve as follows:
+
+| Alias | Resolves to | Use it for |
+| --- | --- | --- |
+| `opus` | Claude Opus 5.5 (`claude-opus-5-5`) | Complex reasoning; long-running agentic coding. |
+| `best` | Same as `opus` | A readable synonym. |
+| `sonnet` | Claude Sonnet 5.5 (`claude-sonnet-5-5`) | Daily coding; the best mix of speed and intelligence. |
+| `haiku` | Claude Haiku 5.5 (`claude-haiku-5-5`) | Simple, fast, high-volume jobs. |
+| `fable` | Claude Fable 5.2 (`claude-fable-5-2`) | Your hardest and longest-running work. Never an account default on any plan. |
+| `opusplan` | Opus in plan mode, then Sonnet for execution | Plan with the stronger model, build with the faster one. |
+| `opus[1m]`, `sonnet[1m]` | The same model with a 1M-token window | No effect on the current models, which already have a native 1M window. |
+| `default` | Not a model: clears your override | Go back to your account's default. |
+
+The **default model** is Opus 5.5 on Pro, Max, Ultra, Team, Enterprise, and Anthropic API accounts, and on most cloud providers. Microsoft Foundry defaults to Sonnet 5.5, and an organization can set its own default.
+
+Switch models in three common ways:
+
+- `/model sonnet` in a session (or `/model` alone for the picker). This also saves your choice as the default for new sessions; in the picker, `s` switches for this session only.
+- `claude --model opus` at launch, for that session only.
+- `"model": "opus"` in settings, or the `ANTHROPIC_MODEL` environment variable.
+
+To pin an exact model instead of whatever an alias points at today, use the full ID: `claude --model claude-opus-5-5`.
+
+### Effort levels
+
+The current models (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5) support five levels: `low`, `medium`, `high`, `xhigh`, `max`. Some older models support fewer. If you pick a level a model lacks, Claude Code uses the highest supported level below it.
+
+In Claude Code, all four current models default to **`medium`**. Effort affects every output token, not only thinking: lower effort means fewer and shorter tool calls, higher effort means more checking and more verification.
+
+:::note[The API has its own defaults]
+The raw Claude API sets `output_config.effort` per request, and its defaults differ from Claude Code's: `high` for Fable 5.2 and Sonnet 5.5, `medium` for Opus 5.5 and Haiku 5.5. A script that calls the API is not running at the same level as your Claude Code session. [Effort and thinking: the API vs Claude Code](../../models-tokens-cost/effort-and-thinking/) covers the API side.
+:::
+
+### When to move the dial
+
+The Claude Code best-practices page gives four rules:
+
+- **Raise to `high` or `xhigh`** when getting it right depends on cases that are easy to miss: a bug in code you did not write, a flaky test, a schema change where every reader of the old shape must be found. The extra time goes into checking edge cases and verifying work.
+- **Lower to `low`** for fast back-and-forth you review anyway: brainstorming, a first sketch, a rename across a few files.
+- **Keep `max`** for a hard problem Claude works through without you. On ordinary tasks it tends to overthink.
+- **Use `ultrathink`** when only the next message needs more depth.
+
+### Which setting wins
+
+Effort can come from five places. Claude Code takes the **first one that is set**, top to bottom.
+
+<LayerStack
+	title="The first set layer wins"
+	variant="precedence"
+	layers={[
+		{ label: 'env var CLAUDE_CODE_EFFORT_LEVEL' },
+		{ label: 'session (/effort)' },
+		{ label: '--effort flag' },
+		{ label: 'settings (effortLevel)' },
+		{ label: 'model default' },
+	]}
+	aside="Skill or subagent frontmatter (effort:) applies only while that skill or subagent runs, and the env var still beats it."
+	scenarios={[
+		{ label: 'Flag and settings set', values: { '--effort flag': 'low', 'settings (effortLevel)': 'high', 'model default': 'medium' }, detail: 'No env var and nothing picked in the session, so the ball stops at the flag: low.' },
+		{ label: 'Env var exported', values: { 'env var CLAUDE_CODE_EFFORT_LEVEL': 'xhigh', '--effort flag': 'low', 'settings (effortLevel)': 'high', 'model default': 'medium' }, detail: 'An exported env var silently overrides everything below it: xhigh.' },
+	]}
+/>
+
+**Notice:** the first set layer wins, so an exported environment variable silently overrides everything you pick in the session.
+
+In detail:
+
+1. `CLAUDE_CODE_EFFORT_LEVEL` environment variable.
+2. A level picked in the session: `/effort`, or the effort control in the `/model` picker.
+3. The `--effort` flag at launch.
+4. Settings: a saved per-model level under `modelSettings`, or the `effortLevel` key. Neither key accepts `max`; use `/effort max`, `--effort max`, or the environment variable for that.
+5. The model's default (`medium` on the current models).
+
+An `effort` field in a skill's or subagent's frontmatter overrides the session level only while that skill or subagent runs. It does not override the environment variable.
+
+### `ultrathink` for one turn
+
+Put the word `ultrathink` anywhere in one prompt to ask for deeper reasoning on that turn without touching the session setting. In the terminal, the VS Code chat box, and a local session in the desktop app, it raises that turn to `xhigh`, and the word shows in rainbow colours when it will. On providers where it cannot raise the turn (such as Amazon Bedrock), set the effort level instead.
+
+Other phrases are not keywords. "Think hard", "think more", or "be thorough" are passed through as ordinary text: they can nudge Claude within its effort level but do not raise it.
+
+Thinking itself cannot be turned off on Opus 5.5, Sonnet 5.5, Haiku 5.5, or the Fable models. On these, effort is the control.
+
+### Model and effort per subagent or skill
+
+A subagent's frontmatter can set both:
+
+```markdown
+---
+name: file-lister
+description: Lists files that match a pattern or import a module.
+model: haiku
+effort: low
+tools: Read, Grep, Glob
+---
+```
+
+`model` takes an alias (`sonnet`, `opus`, `haiku`, `fable`), a full ID, or `inherit`. With no `model` field, a subagent runs on the same model as the conversation that starts it. `effort` takes `low` through `max`, limited by what the model supports.
+
+Subagents do not make answers smarter. By default they run the same model (or a smaller one) on the same task. You get parallelism or a fresh reviewer, not more intelligence. So give simple jobs, like collecting the files that import a module, a cheaper model: `model: haiku`.
+
+### Ultracode is a different switch
+
+`/effort ultracode` turns on automatic dynamic workflows for the session: Claude orchestrates multi-agent workflows for substantial tasks. It is a Claude Code setting, not an effort level, and turning it on leaves your level unchanged. One exception: launching with `claude --effort ultracode` also starts the session at `xhigh`. [Parallel work at scale](../../claude-code-workflows/parallel-agents/) covers it.
+
+## Your stack
+
+Three data tasks, three choices:
+
+| Task | Choice | Why |
+| --- | --- | --- |
+| Rename a column across 12 staging models you will review in the diff | `low` | Mechanical, and you check every change anyway. Extra deliberation only adds wait. |
+| Change a column's type in a source table and find every reader: dbt `ref()`s, SQL in Airflow DAGs, a Spark job, a Snowflake view | `high` or `xhigh` | Correctness depends on not missing one reader. The extra tokens go into searching and verifying. |
+| One tricky question in a routine session: "will this clustering key help this query pattern?" | `ultrathink` in that prompt only | Only this turn needs depth. The rest of the session stays cheap. |
+
+### Live example: this hub
+
+This hub is built by four subagents in `.claude/agents/`, each with model and effort in frontmatter:
+
+```yaml
+# doc-scout.md
+model: sonnet
+effort: medium
+
+# course-planner.md
+model: opus
+effort: high
+
+# fact-checker.md
+model: opus
+effort: high
+
+# page-builder.md
+model: opus
+effort: medium
+```
+
+The hub's CLAUDE.md explains the split in a "Why this split" section. In short:
+
+- **Gathering** facts from many doc pages is reading, not reasoning, so `doc-scout` runs on Sonnet at `medium`, cheaply and in parallel.
+- **Judging and planning** (what is current, what to teach, whether a claim is right) is where Opus at `high` pays off, so `course-planner` and `fact-checker` use it.
+- **Building** a page from a detailed spec is well scoped, so `page-builder` runs Opus at `medium`.
+- `xhigh` and `max` are not used by default, only for a hard one-off, such as redesigning the whole curriculum.
+
+[Choosing model and effort per task](../../models-tokens-cost/choosing-model-and-effort/) returns to this split with costs.
+
+## Exercise
+
+Steps 1 and 3 only read, so run them in your infrastructure repo. Step 2 creates a file, so do it in this hub repo or a scratch sandbox.
+
+**Token note:** step 1 runs the same search twice, and `high` uses noticeably more tokens than `low`. Keep the search small: one variable, one repo.
+
+1. **Compare two levels.** Pick a search-heavy question, for example "find every place that reads the `REGION` variable or output in this repo". Ask it in two fresh sessions, one after `/effort low` and one after `/effort high`. Compare the number of tool calls, the time taken, and whether the answer missed anything.
+2. **Make a cheap subagent.** In the hub repo or a sandbox, create `.claude/agents/file-lister.md` with the frontmatter shown above (`model: haiku`, `effort: low`, `tools: Read, Grep, Glob`). Ask Claude to use the file-lister subagent for the same kind of search against files in that repo. Compare its speed and completeness with step 1.
+3. **Find your real baseline.** Check whether the environment variable is set. On Windows PowerShell run `echo $env:CLAUDE_CODE_EFFORT_LEVEL`; in Git Bash run `echo $CLAUDE_CODE_EFFORT_LEVEL`. Then look for `effortLevel` and `modelSettings` in `~/.claude/settings.json` and the repo's `.claude/settings.json`. Use the precedence list above to work out which level your sessions actually start at.
+
+## Self-check
+
+1. You set `"effortLevel": "high"` in settings and launch with `--effort low`. What runs?
+
+   <details>
+   <summary>Answer</summary>
+
+   `low`. The flag is above settings in the precedence order. That changes only if `CLAUDE_CODE_EFFORT_LEVEL` is set or you pick a level in the session with `/effort`.
+
+   </details>
+
+2. Why does this hub run the course planner at `high` effort and the page builder at `medium`?
+
+   <details>
+   <summary>Answer</summary>
+
+   Planning needs research and judgment, and missed details are costly. Building from a complete spec is well scoped, so `medium` is enough and cheaper.
+
+   </details>
+
+3. How do you get deeper reasoning for one question without changing the session?
+
+   <details>
+   <summary>Answer</summary>
+
+   Put `ultrathink` in that prompt. It asks for deeper reasoning on that turn only (raising it to `xhigh` in the terminal, VS Code, and the desktop app). "Think hard" does not do this.
+
+   </details>
+
+## Sources
+
+- [Model configuration](https://code.claude.com/docs/en/model-config) (Claude Code docs): aliases, default models, effort levels and defaults, precedence, `ultrathink`, thinking, ultracode.
+- [Best practices](https://code.claude.com/docs/en/best-practices) (Claude Code docs): when to raise or lower effort; subagents are not smarter.
+- [Subagents](https://code.claude.com/docs/en/sub-agents) (Claude Code docs): `model` and `effort` frontmatter.
+- [Models overview](https://platform.claude.com/docs/en/about-claude/models/overview) (Claude API docs): model IDs and API default effort.
+- [Effort](https://platform.claude.com/docs/en/build-with-claude/effort) (Claude API docs): effort levels and per-model API defaults.

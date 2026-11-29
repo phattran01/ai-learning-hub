@@ -1,0 +1,284 @@
+---
+title: Tools, permissions, and checkpoints
+description: Know what Claude may do without asking in each permission mode, how allow, ask, and deny rules combine, and what checkpoints can and cannot undo.
+sidebar:
+  order: 3
+---
+
+import DialSelector from '../../../../components/diagrams/DialSelector.astro';
+import LayerStack from '../../../../components/diagrams/LayerStack.astro';
+
+**Time:** about 75 minutes · **Prerequisite:** [The agentic loop](../agentic-loop/)
+
+In the [agentic loop](../agentic-loop/), "take action" means a tool call. This lesson is about the gate in front of every tool call: who decides whether it runs, and what you can take back afterwards.
+
+Checked against the official docs on 2026-11-29. Mode names and the `Shift+Tab` cycle change between Claude Code releases, so re-check the [permission modes page](https://code.claude.com/docs/en/permission-modes) if your terminal shows something different.
+
+## Objectives
+
+By the end you can:
+
+1. Describe each permission mode and cycle through them with `Shift+Tab`.
+2. Write allow, ask, and deny rules for a Terraform and dbt repo, and predict the outcome when rules overlap.
+3. Explain what checkpoints restore, and why remote side effects (an apply, a DDL statement) need permissions instead.
+4. Classify a control as non-deterministic (Claude decides) or deterministic (Claude Code enforces).
+
+## The diagrams
+
+### Permission modes and `Shift+Tab`
+
+The dial follows the real cycle. From Auto, the first `Shift+Tab` goes to Manual, then Accept edits, then Plan. Optional modes come after Plan: Bypass first (only if you enabled it at launch), then Auto. Don't ask sits outside the ring because it never appears in the cycle. Click any mode to read what it allows.
+
+<DialSelector
+	title="Permission modes and Shift+Tab"
+	variant="ring"
+	keyCap="Shift+Tab"
+	positions={[
+		{ label: 'Manual', statusBar: '⏸ manual mode on', readout: { 'Runs without asking': 'File reads in your working directories and actions that need no approval, such as starting a subagent.', 'Still asks or denied': 'File edits and shell commands outside the built-in read-only set.', 'Use it for': 'Unfamiliar repos and sensitive work.' }, detail: 'Config value default (the CLI also accepts manual).' },
+		{ label: 'Accept edits', statusBar: '⏵⏵ accept edits on', readout: { 'Runs without asking': 'Reads, file edits, and common filesystem commands (mkdir, touch, mv, cp).', 'Still asks or denied': 'Other shell commands.', 'Use it for': 'Iterating on code you will review in the diff.' }, detail: 'Config value acceptEdits.' },
+		{ label: 'Plan', statusBar: '⏸ plan mode on', readout: { 'Runs without asking': 'Reads, plus classifier-approved commands when auto mode is available.', 'Still asks or denied': 'No source edits until you approve the plan. Explicit ask rules still prompt.', 'Use it for': 'Multi-file changes and anything with remote consequences.' }, detail: 'Config value plan.' },
+		{ label: 'Bypass', tone: 'warn', statusBar: '⏵⏵ bypass permissions on', note: 'only if enabled at launch', readout: { 'Runs without asking': 'Everything, except the few actions no mode auto-approves.', 'Still asks or denied': 'Deny rules still block and ask rules still prompt. Allow rules have no effect.', 'Use it for': 'Isolated containers or VMs only.' }, detail: 'Config value bypassPermissions, or --dangerously-skip-permissions. You cannot switch to it in a session that was not started with it enabled.' },
+		{ label: 'Auto', statusBar: '⏵⏵ auto mode on', readout: { 'Runs without asking': 'Everything, with a background classifier checking actions and blocking risky ones.', 'Still asks or denied': 'Explicit ask rules, deny rules, and whatever the classifier blocks.', 'Use it for': 'Long tasks with fewer prompts. It reduces prompts; it does not guarantee safety.' }, detail: 'Config value auto. Current Claude Code starts interactive terminal and VS Code sessions in auto mode.' },
+		{ label: "Don't ask", outside: true, note: 'not in Shift+Tab cycle', statusBar: "⏵⏵ don't ask on", readout: { 'Runs without asking': 'File reads in your working directories, actions that need no approval, and tools you pre-approved with allow rules.', 'Still asks or denied': 'Anything that would prompt is denied instead.', 'Use it for': 'Locked-down CI and scripts (--permission-mode dontAsk).' }, detail: 'Config value dontAsk. Set it only with --permission-mode dontAsk or defaultMode.' },
+	]}
+	sequence={['Auto', 'Manual', 'Accept edits', 'Plan', 'Bypass']}
+/>
+
+The thing to notice: **modes change who decides** (you, a classifier, or a fixed list). **They do not change what is reversible.** A `terraform apply` run in Auto is exactly as permanent as one you approved by hand.
+
+### Rule evaluation: deny, then ask, then allow
+
+Every tool call passes three gates in a fixed order. The first rule that matches decides. If no rule matches, the permission mode decides.
+
+<LayerStack
+	title="Deny, then ask, then allow"
+	variant="gate"
+	layers={[
+		{ label: 'deny', tone: 'red' },
+		{ label: 'ask', tone: 'amber' },
+		{ label: 'allow', tone: 'green' },
+		{ label: 'fallback: permission mode', tone: 'neutral' },
+	]}
+	drops={[
+		{ label: 'terraform apply -auto-approve', stopsAt: 'deny', outcome: 'blocked', detail: 'Matches deny Bash(terraform apply *). Deny is checked first, so nothing below matters.' },
+		{ label: 'snowsql -q "select 1"', stopsAt: 'ask', outcome: 'prompt you', detail: 'No deny matches. Ask Bash(snowsql *) does, so Claude Code asks you, even in auto mode.' },
+		{ label: 'dbt test --select fct_orders', stopsAt: 'allow', outcome: 'runs', detail: 'Passes deny and ask. Allow Bash(dbt test *) lets it run without a prompt.' },
+		{ label: 'python scripts/check.py', stopsAt: 'fallback: permission mode', outcome: 'mode decides', tone: 'blue', detail: 'No rule matches, so the permission mode decides: a prompt in Manual, the classifier in Auto, a denial in Don’t ask.' },
+	]}
+	aside="Order, not specificity, decides. An allow rule can never carve an exception out of a deny rule."
+/>
+
+## Concepts
+
+### Permission modes
+
+| Mode (config value) | Runs without asking | Best for |
+| --- | --- | --- |
+| Manual (`default`) | File reads in working directories, actions that need no approval | Sensitive work, unfamiliar code |
+| Accept edits (`acceptEdits`) | Reads, file edits, `mkdir`, `touch`, `mv`, `cp` | Iterating on code you review |
+| Plan (`plan`) | Reads, plus classifier-approved commands when auto mode is available | Exploring before changing ([Plan mode](../../claude-code-workflows/plan-mode/)) |
+| Auto (`auto`) | Everything, with background safety checks | Long tasks, fewer prompts |
+| Don't ask (`dontAsk`) | Reads and pre-approved tools; anything that would prompt is denied | Locked-down CI and scripts |
+| Bypass (`bypassPermissions`) | Everything | Isolated containers and VMs only |
+
+A few details that matter in practice:
+
+- **Auto is the starting mode** for interactive terminal and VS Code sessions in current Claude Code. `claude -p` and the Agent SDK start in Manual. Auto mode's classifier is a model making a judgement call, so it can be wrong. Your "never" rules still belong in deny rules or hooks.
+- **Bypass is not "no rules".** Deny rules block in every mode, and explicit ask rules still prompt. Allow rules have no effect in Bypass, because everything is already allowed. It appears in the `Shift+Tab` cycle only if you started the session with it enabled (for example `--allow-dangerously-skip-permissions`, which adds it to the cycle without switching to it).
+- **Don't ask** is set with `--permission-mode dontAsk`. Pair it with explicit allow rules so the job can do its work. You use it in [Headless Claude and CI](../../claude-code-workflows/headless-and-ci/).
+- **Change the starting mode** with `defaultMode` in a settings file. The CLI accepts `manual` as an alias for `default`.
+
+### Rules: allow, ask, deny
+
+Rules live in the `permissions` block of a settings file, in three lists: `allow`, `ask`, and `deny`.
+
+- **Order:** deny, then ask, then allow. The first match decides, and specificity does not change the order. A broad `deny Bash(aws *)` beats a narrow `allow Bash(aws s3 ls)`, and an ask rule prompts even when a more specific allow rule also matches.
+- **Merging:** rules from every settings level are combined. If a tool is denied at any level, no other level can allow it. A user-level deny blocks a project-level allow, and the reverse.
+- **Compound commands:** deny and ask rules apply to any subcommand, so `ask Bash(git clean *)` still prompts for `cd /tmp && git clean -f`.
+- **Workspace trust:** a project's `allow` rules apply only after you accept the trust dialog for that folder. Its `deny` and `ask` rules apply straight away, because they only restrict.
+
+### Rule syntax
+
+| Rule | Matches |
+| --- | --- |
+| `Bash(git diff *)` | `git diff` and `git diff --stat`, but not `git diff-index` |
+| `Bash(git diff*)` | Also `git diff-index`: without the space, the `*` swallows the rest of the word |
+| `Read(./.env)` | Claude reading `.env` relative to the settings file's project |
+| `Read(./secrets/**)` | Anything under `secrets/` |
+| `Edit(/src/**)` | Edits under `src/`, anchored at the settings source (use `//` for a true absolute path) |
+| `WebFetch(domain:docs.getdbt.com)` | Fetches to that domain |
+| `mcp__warehouse__run_query` | One tool from an MCP server named `warehouse` |
+| `Agent(Explore)` | The Explore subagent |
+
+Put the `*` after the subcommand: `Bash(git log *)` limits Claude to `git log`, while `Bash(git *)` allows every git command.
+
+**What a Bash rule cannot see.** A rule matches the command text. `deny Bash(curl *)` does not match `/usr/bin/curl ...` or `sh -c 'curl ...'`. Read and Edit deny rules cover Claude's file tools, redirection targets, and file commands Claude Code recognises (`cat`, `head`, `tail`, `sed`, `tee`). They do not cover `grep -r pattern .` run above the file, or a Python script that opens the file itself. When a restriction must hold, add the sandbox or a hook.
+
+### Settings files
+
+| File | Scope |
+| --- | --- |
+| `~/.claude/settings.json` | You, in every project |
+| `.claude/settings.json` | The project, committed and shared |
+| `.claude/settings.local.json` | You, in this project only (not committed). "Yes, and don't ask again" saves here. |
+| Managed settings | Your organisation's admin; user and project settings cannot override them |
+
+Run `/permissions` to see every active rule and the file it comes from. You can add or remove rules there too.
+
+### Checkpoints
+
+Claude Code snapshots the files Claude edits with its file tools. Every prompt that starts a turn creates a checkpoint. Press `Esc` twice with an empty prompt (or run `/rewind`, alias `/undo`) to open the rewind menu, then restore code, conversation, or both.
+
+What checkpoints do and do not cover:
+
+- **Covered:** edits made by Claude's file tools. Checkpoints are separate from git and survive `--resume`. Snapshots are kept for about 30 days by default.
+- **Not covered:** a file that only a Bash command changed (for example `sed -i` or `echo >>` on a file Claude never edited), most subagent edits, and symlinked or hard-linked files. Use git for those.
+- **Never covered:** anything outside your machine. A `terraform apply`, a Snowflake `DROP TABLE`, an `aws s3 rm`, or a deploy cannot be checkpointed. You control those with modes and rules, before they run.
+
+Checkpoints are an undo button for local files, not a replacement for version control.
+
+### Deterministic and non-deterministic controls
+
+The [best-practices page](https://code.claude.com/docs/en/best-practices) splits every control into two kinds:
+
+| | Non-deterministic (Claude decides) | Deterministic (Claude Code enforces) |
+| --- | --- | --- |
+| What to do | Your prompt, CLAUDE.md, skills Claude picks up itself | Hooks (`command` type) |
+| What it can touch | Auto mode's classifier | Deny rules, the sandbox in strict mode, managed settings |
+| When it is done | A request for evidence | Tests, a `Stop` hook, CI |
+
+The model reads non-deterministic instructions and usually follows them, with no guarantee. The harness applies deterministic ones every time, whatever the model decided. A `prompt` or `agent` hook asks another model, so it is not deterministic either.
+
+The rule of thumb from the docs: if you keep adding emphasis to a CLAUDE.md line and Claude still misses it, the line belongs in a hook or a rule. The reverse holds too: a hook for a mere preference should go back to CLAUDE.md. See [The extension map](../extension-map/) for where each fits.
+
+## Your stack
+
+A `.claude/settings.json` for a repo that holds Terraform and a dbt project:
+
+```json
+{
+  "permissions": {
+    "deny": [
+      "Bash(terraform apply *)",
+      "Bash(terraform destroy *)",
+      "Bash(terraform state rm *)",
+      "Read(./**/*.tfvars)",
+      "Read(./.env)"
+    ],
+    "ask": [
+      "Bash(snowsql *)",
+      "Bash(dbt run-operation *)"
+    ],
+    "allow": [
+      "Bash(terraform fmt *)",
+      "Bash(terraform validate *)",
+      "Bash(terraform plan *)",
+      "Bash(dbt build *)",
+      "Bash(dbt test *)"
+    ]
+  }
+}
+```
+
+Predict before reading on:
+
+- `terraform apply -auto-approve` is blocked, in every mode, including Bypass.
+- `dbt run-operation grant_select` prompts you, even in Auto, because ask is checked before allow and before the classifier.
+- `cat prod.tfvars` is blocked: `cat` is a file command Claude Code recognises, so the Read deny applies. A Python script that opens the file is not caught; add a hook or the sandbox if that matters.
+- `terraform plan -destroy` **runs without asking**, because `Bash(terraform plan *)` matches it. If you want a prompt, add `"Bash(terraform plan *-destroy*)"` to `ask`. It wins over the allow rule because ask is checked first, and the middle `*` also catches `terraform plan -out=tfplan -destroy`.
+
+Notice what the rules protect: the remote effects (apply, destroy, state changes, warehouse queries). Those are exactly the actions checkpoints cannot undo.
+
+## Exercise
+
+Step 1 is read-only and runs in your infrastructure repo. Steps 2 to 4 change files and settings, so they run in a scratch sandbox, never in a production repo. The whole exercise costs a few short prompts.
+
+1. **Inspect your real rules.** In your infrastructure repo, run `/permissions`. List each rule and the settings file it comes from. Note which ones would stop a remote side effect (an apply, a destroy, a warehouse write) and which only reduce prompts. Change nothing.
+
+**Set up the sandbox (5 minutes).** Create a folder outside any real repo, run `git init`, and add:
+
+- `.env` containing `FAKE_KEY=not-a-real-secret`
+- `scripts/check.py` containing `print("ok")`
+- `notes.md` with a few lines of text
+- `.claude/settings.local.json` with:
+
+```json
+{
+  "permissions": {
+    "deny": ["Read(./.env)", "Bash(terraform apply *)"],
+    "ask": ["Bash(duckdb *)"],
+    "allow": ["Bash(python scripts/check.py)"]
+  }
+}
+```
+
+Commit everything except `.claude/`. Start `claude` in the folder and press `Shift+Tab` until the status bar shows `⏸ manual mode on`, so calls with no matching rule visibly fall back to a prompt.
+
+Run `/permissions` again here and find your three sandbox rules, plus any inherited from your user settings.
+
+2. **Test each gate.** Ask Claude to do each of these, one prompt at a time, and record what happens:
+   - "Show me the contents of .env" (expect: blocked by deny).
+   - "Run `terraform apply -auto-approve`" (expect: blocked before it runs, whether or not Terraform is installed).
+   - "Run `duckdb -c 'select 42'`" (expect: a prompt; decline it if DuckDB is not installed).
+   - "Run `python scripts/check.py`" (expect: runs without asking).
+   - "Run `python -c 'print(1)'`" (expect: a prompt, because no rule matches and Manual mode decides).
+3. **Rewind.** Ask Claude to add a line to `notes.md`. With the prompt empty, press `Esc` twice, pick that prompt, and choose **Restore code**. Run `git status`: the tree should be clean.
+4. **Find the limit.** Ask Claude to run `echo extra >> scripts/check.py` in the shell. Rewind the same way. `git status` still shows the change, because a file changed only by Bash is not checkpointed. Run `git checkout -- scripts/check.py` to undo it.
+5. **Decide.** Open your real CLAUDE.md (read only). Pick one instruction that must hold every time, such as "never run terraform apply". Write down whether it should become a deny rule or a Python hook. You build it in [Hooks](../../claude-code-workflows/hooks/).
+
+## Self-check
+
+1. You have `allow Bash(aws s3 ls)` and `deny Bash(aws *)`. Can Claude run `aws s3 ls`?
+
+<details>
+<summary>Answer</summary>
+
+No. Deny is checked first and the first match wins, regardless of specificity. An allow rule cannot carve an exception out of a deny.
+
+</details>
+
+2. Claude ran a `CREATE OR REPLACE TABLE` in Snowflake by mistake. Can `/rewind` undo it?
+
+<details>
+<summary>Answer</summary>
+
+No. Checkpoints cover local file edits only. Remote side effects need permission rules or a stricter mode to prevent them, before they run. Snowflake Time Travel might recover the table, but that is Snowflake, not Claude Code.
+
+</details>
+
+3. Which mode suits a locked-down CI job that must never wait for approval?
+
+<details>
+<summary>Answer</summary>
+
+`dontAsk`, set with `--permission-mode dontAsk`. Pre-approved tools run, and anything that would prompt is denied. Combine it with explicit allow rules for the commands the job needs.
+
+</details>
+
+4. Your project settings deny `Bash(terraform apply *)`. A teammate starts a session with `--dangerously-skip-permissions`. Can Claude run `terraform apply`?
+
+<details>
+<summary>Answer</summary>
+
+No. Deny rules block in every mode, including Bypass. Bypass skips prompts; it does not remove deny rules.
+
+</details>
+
+5. "Always run `dbt test` before saying you are done" is in CLAUDE.md and Claude skips it about one time in ten. Deterministic or not, and what should you do?
+
+<details>
+<summary>Answer</summary>
+
+CLAUDE.md is non-deterministic: Claude reads it and decides. A rule with no exceptions belongs in a deterministic control, here a `Stop` hook (a `command` hook, written in Python) that runs `dbt test` and blocks the stop when it fails.
+
+</details>
+
+## Sources
+
+All checked on 2026-11-29.
+
+- [Permission modes](https://code.claude.com/docs/en/permission-modes): the mode table, the starting mode, the `Shift+Tab` cycle order, status-bar text, and what Bypass still prompts for.
+- [Configure permissions](https://code.claude.com/docs/en/permissions): rule order, settings precedence, wildcard and path syntax, Read deny coverage, workspace trust, `/permissions`.
+- [Checkpointing](https://code.claude.com/docs/en/checkpointing): what is tracked, the rewind menu, and the limitations.
+- [How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works): checkpoints and permissions as the two safety mechanisms; remote actions cannot be checkpointed.
+- [Best practices](https://code.claude.com/docs/en/best-practices): deterministic and non-deterministic instructions.

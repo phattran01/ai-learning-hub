@@ -42,7 +42,7 @@ Updated 2026-11-29: areas 4 and 5 were added when the learner asked to cover eve
 
 ## Exercise defaults (agreed 2026-11-29)
 
-- CI and hook exercises run in this hub repository or a sandbox, never in the infrastructure repo.
+- CI and hook exercises run in this hub repository or a sandbox, never in the infrastructure repo. The same goes for any step that changes files or settings. Read-only steps (asking questions, `/context`, plan mode without approving) can use the learner's own repos.
 - Warehouse exercises use a local DuckDB file. Snowflake is optional.
 - Token-heavy exercises carry a cost note and stay small.
 - Hook scripts are Python (the learner is on Windows).

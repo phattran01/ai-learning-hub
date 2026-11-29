@@ -191,6 +191,8 @@
 	padding-left: 1.25rem;
 	font-size: var(--sl-text-sm);
 	color: var(--diagram-muted);
+	/* Long paths in the step text must wrap on phones instead of widening the page. */
+	overflow-wrap: anywhere;
 }
 
 .diagram-details li {

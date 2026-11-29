@@ -1,0 +1,298 @@
+---
+title: Skills
+description: Write skills that load only when needed, take arguments, inject live context, and are invoked by the right party (you, Claude, or both).
+sidebar:
+  order: 3
+---
+
+import LayerStack from '../../../../components/diagrams/LayerStack.astro';
+import ComparisonMatrix from '../../../../components/diagrams/ComparisonMatrix.astro';
+
+**Time:** about 120 minutes · **Prerequisites:** [The extension map](../../foundations/extension-map/), [CLAUDE.md, rules, and auto memory](../claude-md-and-memory/)
+
+You already use skills. This lesson rebuilds the model behind them: what loads into context and when, who is allowed to start a skill, and how a skill can pull live data from your repo before Claude reads a word of it.
+
+## Objectives
+
+By the end you can:
+
+1. Lay out a skill directory and write correct frontmatter.
+2. Control who invokes a skill with `disable-model-invocation` and `user-invocable`.
+3. Use `$ARGUMENTS` and `$0` substitution, and `` !`command` `` injection.
+4. Run a skill in a subagent with `context: fork`, and explain progressive disclosure.
+
+## What a skill loads, and when
+
+A skill loads in three tiers. Only the first tier costs context before you use the skill. Watch the meter on the right as one review skill runs from session start to compaction.
+
+<LayerStack
+	title="What a skill loads, and when"
+	variant="reveal"
+	meter={{ label: 'Context (sizes illustrative)', capacity: 12000 }}
+	layers={[
+		{ label: 'Tier 1: description (always in context, small)', tone: 'blue' },
+		{ label: 'Tier 2: SKILL.md body (on invocation)', tone: 'blue' },
+		{ label: 'Tier 3: supporting files and scripts (on demand)', tone: 'neutral' },
+	]}
+	steps={[
+		{ label: 'Session start', layer: 'Tier 1: description (always in context, small)', detail: 'Five skill descriptions enter context as thin slivers. Claude reads them to decide which skill fits a request. Bodies are not loaded yet.', meter: [{ label: 'descriptions ×5', size: 500, tone: 'blue' }] },
+		{ label: 'You type /dbt-model-review fct_orders', layer: 'Tier 2: SKILL.md body (on invocation)', detail: 'Before Claude sees the body, the shell runs !`dbt ls --select fct_orders+ --resource-type model`. Its output (three model names) replaces the placeholder. The model never sees the command, only its output.', meter: [{ label: 'descriptions ×5', size: 500, tone: 'blue' }] },
+		{ label: 'Body loads', layer: 'Tier 2: SKILL.md body (on invocation)', detail: 'The rendered body, with the injected output, enters the conversation as one message and stays there for later turns. Claude Code does not re-read the file.', meter: [{ label: 'descriptions ×5', size: 500, tone: 'blue' }, { label: 'SKILL.md body + dbt ls output', size: 6500, tone: 'accent' }] },
+		{ label: 'A question about incremental models', layer: 'Tier 3: supporting files and scripts (on demand)', detail: 'Only now does Claude open reference.md, because SKILL.md says that file covers incremental models. Scripts in scripts/ would be run, and only their output would enter context.', meter: [{ label: 'descriptions ×5', size: 500, tone: 'blue' }, { label: 'SKILL.md body + dbt ls output', size: 6500, tone: 'accent' }, { label: 'reference.md', size: 2000, tone: 'purple' }] },
+		{ label: 'Compaction', layer: 'Tier 2: SKILL.md body (on invocation)', detail: 'After auto-compaction, Claude Code re-attaches the most recent invocation of each skill, keeping its first 5,000 tokens, within 25,000 tokens shared across all invoked skills. Put the important instructions first.', meter: [{ label: 'descriptions ×5', size: 500, tone: 'blue' }, { label: 'body: first 5,000 tokens', size: 5000, tone: 'accent' }] },
+	]}
+/>
+
+Notice two things. First, what loads when: a description is cheap, a body is paid once you invoke it, and a supporting file is paid only if Claude opens it. Second, injected commands run before the model sees anything, so the output is data Claude starts from, not a step it might skip.
+
+## Concepts
+
+### The shape of a skill
+
+A skill is a directory with a `SKILL.md` file. The file has YAML frontmatter between `---` markers on the first line, then Markdown instructions. Everything else in the directory is optional:
+
+```text
+dbt-model-review/
+├── SKILL.md          required: frontmatter + instructions
+├── reference.md      loaded only when SKILL.md points Claude to it
+└── scripts/
+    └── grain_check.py   executed, not loaded
+```
+
+Keep `SKILL.md` under 500 lines. Move long reference material into separate files and say in `SKILL.md` what each one holds and when to open it. The directory name becomes the command name unless `name` overrides it.
+
+### Where skills live
+
+| Location | Path | Applies to |
+| --- | --- | --- |
+| Enterprise | `.claude/skills/<name>/SKILL.md` in the managed settings directory | Everyone in the organization |
+| Personal | `~/.claude/skills/<name>/SKILL.md` | All your projects |
+| Project | `.claude/skills/<name>/SKILL.md` | This repo (commit it to share) |
+| Nested | `<subdir>/.claude/skills/<name>/SKILL.md` | A package in a monorepo |
+| Plugin | `<plugin>/skills/<name>/SKILL.md` | Wherever the plugin is enabled |
+
+When two skills share a name: enterprise beats personal, and personal beats project. A personal `deploy` skill therefore shadows the repo's `deploy` skill. A project-root skill and a nested skill both load. Plugin skills never clash, because they are namespaced as `/plugin-name:skill-name`.
+
+Older files in `.claude/commands/*.md` still work and accept the same frontmatter except `name` and `paths`. If a skill and a command share a name, the skill wins. Prefer skills for new work, since only skills can carry supporting files.
+
+### Frontmatter
+
+Every field is optional. `description` is the one to always write, because it is what Claude matches your request against. If you leave it out, Claude Code uses the first non-empty line of the body.
+
+| Field | What it does |
+| --- | --- |
+| `name` | Command name in the `/` menu. Defaults to the directory name. |
+| `description` | What the skill does and when to use it. Put the key use case first. |
+| `when_to_use` | Extra trigger phrases, appended to the description. The two together are capped at 1,536 characters in the listing. |
+| `argument-hint` | Autocomplete hint, for example `[model]`. |
+| `arguments` | Names for positional arguments, so you can write `$model` instead of `$0`. |
+| `disable-model-invocation` | `true`: only you can start it. Default `false`. |
+| `user-invocable` | `false`: only Claude can start it; hidden from the `/` menu. Default `true`. |
+| `allowed-tools` | Tools Claude may use without asking, during the invoking turn only. |
+| `disallowed-tools` | Tools removed from Claude's pool while the skill is active. |
+| `model` | Model for the turn when you run it with `/name`. |
+| `effort` | Effort level for the rest of the current turn. |
+| `context` | `fork` runs the skill in a subagent. |
+| `agent` | Which subagent type to use with `context: fork` (default `general-purpose`). |
+| `background` | With `context: fork` only. `false` waits for the subagent's result. Default `true`. |
+| `hooks` | Hooks registered when the skill is invoked; they stay for the rest of the session. |
+| `paths` | Glob patterns for files that activate the skill. |
+| `shell` | Shell for `!` commands: `bash` (default) or `powershell`. |
+
+The docs also list `metadata`, `license`, and `compatibility`, which Claude Code accepts but does not act on.
+
+### Who invokes a skill
+
+By default, both you and Claude can start a skill. Its description sits in context, so Claude may load it when your request matches, and you can type `/name`. Two fields change that.
+
+<ComparisonMatrix
+	title="Who can invoke a skill"
+	rowHeader="Frontmatter"
+	columns={['You can type /name', 'Claude can invoke', 'Description in context', 'Use for']}
+	rows={[
+		{ label: '(default)', cells: ['Yes', 'Yes', 'Yes', 'Reference knowledge and everyday workflows'], detail: 'Claude may load it when your request matches the description, and you can type /name.' },
+		{ label: 'disable-model-invocation: true', code: true, cells: ['Yes', 'No', 'No', 'Side effects: deploys, backfills, publishing'], detail: 'Only you can start it. Its description is not in context, so it costs nothing until you invoke it.' },
+		{ label: 'user-invocable: false', code: true, cells: ['No', 'Yes', 'Yes', 'Background knowledge Claude applies'], detail: 'Hidden from the / menu. Only Claude invokes it, when the description matches.' },
+	]}
+/>
+
+This hub uses both patterns. Its `/learn-add` skill spends tokens and changes the site, so only the learner may start it:
+
+```yaml
+---
+name: learn-add
+description: Research a new topic and add it to the hub as a new course or section, from current official docs to a built, verified page. Run when the user types /learn-add <topic>.
+argument-hint: <topic> [plan only]
+disable-model-invocation: true
+---
+```
+
+Its `/learn-next` skill leaves `disable-model-invocation` off, so Claude may run it on its own when you say you finished a lesson:
+
+```yaml
+---
+name: learn-next
+description: Show the learner's progress and recommend what to study next; also records lessons as started or done. Run when the user types /learn-next, or says they finished a lesson.
+argument-hint: "[done <lesson-slug> | started <lesson-slug>]"
+---
+```
+
+The `/journal` skill works the same way. Its frontmatter has only `name` and `description`, and the description says "Run at the end of every session that changed the repository". That phrase is what lets Claude pick it up at the end of a session without being asked.
+
+### Arguments
+
+Text you type after the skill name is passed in through placeholders:
+
+| Placeholder | Becomes |
+| --- | --- |
+| `$ARGUMENTS` | Everything you typed after `/name` |
+| `$ARGUMENTS[0]` or `$0` | The first argument (0-based) |
+| `$1` | The second argument |
+| `$model` | A named argument declared in `arguments` |
+| `${CLAUDE_SKILL_DIR}` | The skill's own directory (use it to call bundled scripts) |
+| `${CLAUDE_PROJECT_DIR}` | The project root |
+| `${CLAUDE_SESSION_ID}` | The current session ID |
+
+If you pass arguments but no placeholder receives them, Claude Code appends `ARGUMENTS: <your input>` to the end of the skill so Claude still sees it. To write a literal dollar sign before a digit, escape it: `\$1.00`.
+
+### Dynamic context with `!`
+
+A line like `` !`git diff HEAD` `` runs a shell command when the skill is invoked, before the content is sent to Claude. The output replaces the placeholder, so Claude receives the data, not the command. For several lines, open a fenced block with ` ```! `.
+
+Two rules matter:
+
+- **A failed command aborts the whole invocation.** Claude never sees the skill content for that run. Make injected commands reliable, or wrap them so they exit 0.
+- **The default shell is bash.** On Windows, set `shell: powershell` in the frontmatter if your commands are PowerShell. An administrator can switch injection off entirely with the `disableSkillShellExecution` setting.
+
+### Progressive disclosure and its costs
+
+The diagram above is progressive disclosure: descriptions always, body on invocation, supporting files on demand. Some details:
+
+- Every model-invocable skill's description is in context on every turn, used or not. The listing has a budget (1% of the context window by default); if you have many skills, the least-used ones lose their descriptions first. `/skill-doctor` shows what each skill costs and how often it is used, so you can turn some off.
+- A skill with `disable-model-invocation: true` costs nothing until you invoke it.
+- An invoked body stays in the conversation for later turns. Claude Code does not re-read the file, so an edit to `SKILL.md` mid-session needs a fresh invocation.
+- After compaction, only the first 5,000 tokens of each invoked skill come back, within a 25,000-token budget filled from the most recently invoked skill. Older skills can drop out entirely. Lead with the instructions that must survive.
+
+### `allowed-tools` and `context: fork`
+
+`allowed-tools` pre-approves tools only for the turn that invokes the skill. The grant clears when you send your next message, even though the skill text stays in context. It does not restrict anything: other tools stay callable, and your permission rules still govern them.
+
+`context: fork` runs the skill in a new subagent (the type named in `agent`) with the skill content as its prompt. The subagent does not see your conversation, so the skill must stand on its own. Its file reads and command output stay out of your context; you get back a summary. Use it for skills that read a lot, such as a repo-wide audit.
+
+### Bundled skills
+
+Claude Code ships its own skills, such as `/loop`, `/batch`, `/code-review`, `/debug`, and `/claude-api`. They are skills like yours, which is why they appear in the same `/` menu.
+
+## Your stack
+
+**A dbt review skill.** A project skill at `.claude/skills/dbt-model-review/SKILL.md`:
+
+````markdown
+---
+name: dbt-model-review
+description: Review a dbt model for grain, key tests, incremental logic, and docs. Use when asked to review or check a dbt model.
+argument-hint: [model]
+---
+
+Downstream models of $0:
+!`dbt ls --select $0+ --resource-type model`
+
+Review models/**/$0.sql against this checklist:
+1. Grain: state the grain in one line; flag any join that can fan it out.
+2. Keys: unique and not_null tests exist on the primary key.
+3. Incremental: the is_incremental() predicate is bounded and uses an indexed column.
+4. Docs: the model and its key columns have descriptions.
+
+For incremental strategies, read reference.md in this skill's directory.
+````
+
+The downstream list arrives already filled in, so Claude knows the blast radius before it starts.
+
+**An Airflow backfill runbook.** A backfill has side effects, so only you should start it:
+
+```yaml
+---
+name: backfill
+description: Backfill an Airflow DAG over a date range.
+argument-hint: [dag_id] [start] [end]
+disable-model-invocation: true
+allowed-tools: Bash(airflow dags backfill *)
+---
+```
+
+Claude will never decide to backfill on its own, and when you do run it, the backfill command runs without a prompt for that turn only.
+
+**An idea for this hub's `/journal` skill.** Its first step tells Claude to run `git status`. A line like `` !`git status --short` `` near the top would inject that output before Claude starts, saving a tool call. Try it in your own copy; it is an exercise idea, not a change to make here.
+
+## Exercise
+
+This exercise writes files, so do it in a scratch sandbox, not your infrastructure repo. It costs little: the diffs are tiny and each step is one or two short turns.
+
+**Set up the sandbox** (in Git Bash, outside any other repo):
+
+```bash
+mkdir skills-sandbox && cd skills-sandbox
+git init -b main
+echo 'resource "aws_s3_bucket" "raw" { bucket = "demo-raw" }' > main.tf
+git add . && git commit -m "base"
+git switch -c add-logs
+echo 'resource "aws_s3_bucket" "logs" { bucket = "demo-logs" }' >> main.tf
+git commit -am "add logs bucket"
+```
+
+1. **Write `/pr-risk`.** Create `.claude/skills/pr-risk/SKILL.md`:
+
+   ````markdown
+   ---
+   name: pr-risk
+   description: Summarize the risk of the current branch's changes against main, with extra attention to Terraform.
+   disable-model-invocation: true
+   allowed-tools: Bash(git diff *)
+   ---
+
+   Changed files:
+   !`git diff main...HEAD --stat`
+
+   Terraform changes:
+   !`git diff main...HEAD -- '*.tf'`
+
+   Write a risk summary in exactly this format:
+   - Risk: low | medium | high
+   - What changes: one line
+   - Resources created, changed, or destroyed: a list
+   - What to check before merging: a list
+   ````
+
+2. **Invoke it.** Start `claude` in the sandbox and type `/pr-risk`. The diff is already in the skill when Claude reads it. Then delete the `disable-model-invocation` line, start a new session, and ask naturally: "how risky is this branch?" See whether Claude picks the skill up. If not, sharpen the description.
+3. **Move the checklist out.** Put the "What to check before merging" items into `.claude/skills/pr-risk/reference.md` and add one line to `SKILL.md` saying when to read it. Run `/context` before and after invoking the skill, and ask a follow-up question that needs the checklist, to confirm `reference.md` loads only when needed.
+
+Optional: break an injected command on purpose (for example `git diff nosuchbranch...HEAD`) and invoke the skill. The whole invocation should abort.
+
+## Self-check
+
+<details>
+<summary>1. Which setting keeps a deploy skill's description out of context and stops Claude from running it on its own?</summary>
+
+`disable-model-invocation: true`. You can still type `/deploy`, but Claude does not see the description and will not start it.
+
+</details>
+
+<details>
+<summary>2. When does <code>!&#96;dbt ls &#45;&#45;select $0+&#96;</code> run?</summary>
+
+When the skill is invoked, before Claude sees the content. `$0` is replaced first, the command runs, and its output replaces the placeholder. If the command fails, the whole invocation aborts.
+
+</details>
+
+<details>
+<summary>3. After compaction, what part of a long invoked skill survives?</summary>
+
+Its first 5,000 tokens, within a 25,000-token budget shared across invoked skills (most recent first). Put the important instructions at the top.
+
+</details>
+
+## Sources
+
+- [Extend Claude with skills](https://code.claude.com/docs/en/skills) (Claude Code docs): layout, locations and precedence, frontmatter, invocation control, substitutions, `!` injection, lifecycle and compaction, `allowed-tools`, `context: fork`, listing budget, troubleshooting.
+- [Extend Claude Code](https://code.claude.com/docs/en/features-overview) (Claude Code docs): context cost by feature and when skills load.
+- [Explore the context window](https://code.claude.com/docs/en/context-window) (Claude Code docs): how loaded content fills a session.

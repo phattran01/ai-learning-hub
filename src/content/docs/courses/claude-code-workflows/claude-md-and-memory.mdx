@@ -1,0 +1,311 @@
+---
+title: CLAUDE.md, rules, and auto memory
+description: Control exactly which instructions load, when, and from where, and keep them short enough to be followed.
+sidebar:
+  order: 1
+---
+
+import FileTree from '../../../../components/diagrams/FileTree.astro';
+
+**Time:** about 90 minutes · **Prerequisites:** [The context window](../../foundations/context-window/), [The extension map](../../foundations/extension-map/)
+
+## Objectives
+
+By the end of this lesson you can:
+
+1. Name the four CLAUDE.md scopes and the order the files are concatenated in.
+2. Use `@path` imports and path-scoped rules correctly, including what each costs in context.
+3. Explain when Claude Code reads `AGENTS.md`, and how to make sure it does.
+4. Inspect and clean up auto memory.
+
+## Which files load, and when
+
+The tree below is a repo with a dbt project (`models/marts/`) and Python Lambdas (`lambdas/`). Watch which instruction files enter context at launch, which wait until Claude touches a matching file, and what happens at `/compact`. Then click through the steps.
+
+<FileTree
+	title="Which instruction files load"
+	nodes={[
+		{ path: '~/.claude/CLAUDE.md' },
+		{ path: '~/.claude/projects/<repo>/memory/MEMORY.md' },
+		{ path: 'repo/CLAUDE.md' },
+		{ path: 'repo/CLAUDE.local.md' },
+		{ path: 'repo/AGENTS.md' },
+		{ path: 'repo/.claude/rules/dbt-marts.md', badge: 'paths: models/marts/**' },
+		{ path: 'repo/models/marts/CLAUDE.md' },
+		{ path: 'repo/models/marts/fct_orders.sql' },
+		{ path: 'repo/lambdas/handler.py' },
+	]}
+	steps={[
+		{
+			label: 'Launch at repo root',
+			detail: 'CLAUDE.md files load from the broadest scope to the most specific and are concatenated, not overridden: user first, then the repo CLAUDE.md, then CLAUDE.local.md appended after it. Auto memory loads the first 200 lines or 25 KB of MEMORY.md. AGENTS.md is skipped because a CLAUDE.md exists.',
+			states: {
+				'~/.claude/CLAUDE.md': 'loaded',
+				'repo/CLAUDE.md': 'loaded',
+				'repo/CLAUDE.local.md': 'loaded',
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 'loaded',
+				'repo/AGENTS.md': 'skipped',
+			},
+			order: {
+				'~/.claude/CLAUDE.md': 1,
+				'repo/CLAUDE.md': 2,
+				'repo/CLAUDE.local.md': 3,
+			},
+			tags: {
+				'repo/CLAUDE.local.md': 'appended after',
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 'first 200 lines / 25 KB',
+				'repo/AGENTS.md': 'skipped: a CLAUDE.md exists',
+			},
+		},
+		{
+			label: 'Claude opens fct_orders.sql',
+			detail: 'Reading a file in models/marts/ loads the nested CLAUDE.md for that folder and the rule whose paths: glob matches. handler.py was never touched, so nothing for lambdas/ loads.',
+			states: { 'repo/models/marts/CLAUDE.md': 'ondemand', 'repo/.claude/rules/dbt-marts.md': 'ondemand', 'repo/models/marts/fct_orders.sql': 'loaded' },
+			tags: { 'repo/models/marts/fct_orders.sql': 'read' },
+		},
+		{
+			label: '/compact',
+			detail: 'On-demand files lived in message history, so they are summarized away with the conversation and reload only when a matching file is touched again. Startup instructions and auto memory are re-injected from disk.',
+			states: {
+				'repo/models/marts/CLAUDE.md': 'summarized',
+				'repo/.claude/rules/dbt-marts.md': 'summarized',
+				'~/.claude/CLAUDE.md': 'reinjected',
+				'repo/CLAUDE.md': 'reinjected',
+				'repo/CLAUDE.local.md': 'reinjected',
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 'reinjected',
+			},
+			tags: {
+				'repo/CLAUDE.local.md': 're-injected from disk',
+				'~/.claude/CLAUDE.md': 're-injected from disk',
+				'repo/CLAUDE.md': 're-injected from disk',
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 're-injected from disk',
+			},
+		},
+		{
+			label: 'Switch: CLAUDE.md contains @AGENTS.md',
+			detail: 'With an import (not a link), AGENTS.md is expanded into context at launch, together with the CLAUDE.md that imports it.',
+			reset: true,
+			states: {
+				'~/.claude/CLAUDE.md': 'loaded',
+				'repo/CLAUDE.md': 'loaded',
+				'repo/AGENTS.md': 'loaded',
+				'repo/CLAUDE.local.md': 'loaded',
+				'~/.claude/projects/<repo>/memory/MEMORY.md': 'loaded',
+			},
+			order: {
+				'~/.claude/CLAUDE.md': 1,
+				'repo/CLAUDE.md': 2,
+				'repo/AGENTS.md': 2,
+				'repo/CLAUDE.local.md': 3,
+			},
+			tags: { 'repo/AGENTS.md': 'imported by CLAUDE.md' },
+		},
+	]}
+/>
+
+What to notice:
+
+- **Concatenation, not override.** Every file that loads is added to context. The broadest scope comes first and the file closest to where you launched comes last.
+- **On-demand files do not survive compaction.** A nested CLAUDE.md or a path-scoped rule comes back only when Claude touches a matching file again.
+- **A link is not an import.** Only `@AGENTS.md` pulls the file in. A Markdown link is just text.
+
+## Concepts
+
+### The four scopes
+
+| Scope | Location | Shared with |
+| --- | --- | --- |
+| Managed policy | Windows: `C:\Program Files\ClaudeCode\CLAUDE.md` (macOS: `/Library/Application Support/ClaudeCode/CLAUDE.md`; Linux and WSL: `/etc/claude-code/CLAUDE.md`) | Everyone on the machine. You cannot exclude it. |
+| User | `~/.claude/CLAUDE.md` | Only you, in every project |
+| Project | `./CLAUDE.md` or `./.claude/CLAUDE.md` | Your team, through git |
+| Local | `./CLAUDE.local.md` | Only you, in this project. Add it to `.gitignore` yourself. |
+
+The table is in load order: managed first, then user, then project. Claude treats all of these as context, not enforced configuration. If something must never happen, use a permission rule or a `PreToolUse` hook instead (see [hooks](../hooks/)).
+
+### How files load
+
+- **At launch**, Claude Code loads `CLAUDE.md` and `CLAUDE.local.md` from your working directory and every directory above it. They are concatenated, ordered from the filesystem root down to the working directory. Within one directory, `CLAUDE.local.md` is appended after `CLAUDE.md`.
+- **On demand**, a `CLAUDE.md` in a subdirectory loads the first time Claude reads, writes, or edits a file in that subdirectory.
+- **Conflicts are not resolved for you.** If two instructions contradict each other, Claude may pick one arbitrarily. Remove contradictions rather than relying on order.
+- **Block-level HTML comments** (`<!-- note -->`) are stripped before the content reaches Claude, so they cost no tokens.
+
+### Size
+
+Target under 200 lines per CLAUDE.md. Every line loads on every request, and longer files reduce how well Claude follows them. Claude Code warns at startup (and in `/status`) when a file is over the recommended length. Move instructions that matter for one part of the repo into a path-scoped rule, and multi-step procedures into a [skill](../skills/).
+
+Auto memory has a hard cap: only the first 200 lines or 25 KB of `MEMORY.md`, whichever comes first, load at session start. Anything past that is dropped.
+
+### Imports
+
+- `@path/to/file` anywhere in a CLAUDE.md expands that file into context alongside the importer.
+- Relative paths resolve from the file that contains the import, not from your working directory.
+- Imported files can import others, up to four hops deep.
+- Imports inside code spans and fenced code blocks are ignored. Write `` `@README` `` to mention a file without importing it.
+- An import that resolves outside the project (for example `@~/.claude/my-notes.md` in a project CLAUDE.md) triggers a one-time approval dialog. If you decline, those imports stay off.
+- **Imports organize; they do not save context.** An imported file loads with its importer every time. To cut cost, use a path-scoped rule or a skill.
+
+### Rules in `.claude/rules/`
+
+- One topic per `.md` file. Claude Code finds them recursively, so subfolders like `rules/dbt/` work.
+- A rule **without** `paths:` frontmatter loads at launch, like `.claude/CLAUDE.md`.
+- A rule **with** `paths:` loads only when Claude reads, writes, or edits a file matching one of its globs. Like a nested CLAUDE.md, it lives in message history, so `/compact` summarizes it away until a matching file is touched again. If a rule must survive compaction, drop its `paths:` or move it into the root CLAUDE.md.
+- `paths` is the only frontmatter field Claude Code reads from a rule. It takes a YAML list or a comma-separated string.
+- Personal rules in `~/.claude/rules/` apply to every project and load before project rules.
+
+```markdown
+---
+paths:
+  - "models/marts/**"
+---
+
+# dbt mart rules
+
+- Every mart model has a `unique` and `not_null` test on its grain column.
+- Use `ref()`, never hard-coded schema names.
+```
+
+### When Claude Code reads AGENTS.md
+
+By default (the **Project instructions** setting is `claude-md-or-agents-md`), Claude Code reads `AGENTS.md` only when there is **no** `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` in your working directory or any directory above it. Your `~/.claude/CLAUDE.md`, a managed CLAUDE.md, and `.claude/rules/` files do not count for that check.
+
+| Your repo has | Claude reads |
+| --- | --- |
+| `AGENTS.md` and no project or local CLAUDE.md | `AGENTS.md` |
+| `AGENTS.md` and a `CLAUDE.md` (or `CLAUDE.local.md`) | The CLAUDE.md files only |
+| A `CLAUDE.md` containing `@AGENTS.md` | CLAUDE.md, with AGENTS.md included through the import |
+
+Two ways to get both:
+
+- Put `@AGENTS.md` at the top of your CLAUDE.md, then add Claude-specific instructions below it. This works in every session, including ones where direct `AGENTS.md` support is unavailable.
+- Open `/config` and set **Project instructions** to `claude-md-and-agents-md`. Claude Code skips an AGENTS.md it has already loaded, so keeping the import as well never loads it twice.
+
+A CLAUDE.md that says "read AGENTS.md" in words, or links to it, is not enough: Claude sees AGENTS.md only if it decides to open the file. One more trap: adding a personal `CLAUDE.local.md` to a repo that relies on AGENTS.md stops Claude reading AGENTS.md for you, because `CLAUDE.local.md` counts.
+
+On Windows, prefer the import over a `CLAUDE.md` symlink to AGENTS.md. Symlinks need Administrator rights or Developer Mode, and Git may check one out as a plain one-line text file.
+
+### Auto memory
+
+- **What it is:** notes Claude writes for itself: your preferences, corrections you gave, and project context it cannot derive from the code or git history. It skips anything your CLAUDE.md already says.
+- **Where:** `~/.claude/projects/<project>/memory/`, one directory per git repository, shared by all its worktrees and subdirectories. It is machine-local.
+- **What loads:** `MEMORY.md` is an index, one line per memory. Its first 200 lines or 25 KB load each session. Topic files (such as `feedback_testing.md`) are read on demand.
+- **"Remember X" vs "add this to CLAUDE.md":** asking Claude to remember something saves it to auto memory. Asking it to add something to CLAUDE.md edits CLAUDE.md.
+- **Control:** `/memory` lists your instruction files, opens the auto memory folder, and toggles auto memory (saved as `autoMemoryEnabled` in `~/.claude/settings.json`). Set `"autoMemoryEnabled": false` in a project's settings to turn it off for one repo.
+- **Editing:** the files are plain Markdown. Read, fix, or delete them any time.
+
+### Tools for checking what loaded
+
+| Tool | What it does |
+| --- | --- |
+| `/init` | Drafts a CLAUDE.md from your codebase, or suggests improvements to an existing one |
+| `/memory` | Lists instruction files, opens them in your editor, toggles auto memory |
+| `/context all` | Shows what is in context; the **Memory files** list shows what loaded at launch |
+| `claudeMdExcludes` | A setting that skips ancestor CLAUDE.md or rules files by glob (useful in monorepos) |
+| `InstructionsLoaded` hook | Fires each time a CLAUDE.md or rules file loads, with the file path and the reason (`session_start`, `nested_traversal`, `path_glob_match`, `include`, `compact`). It cannot block anything; it is for logging. |
+
+## Your stack
+
+### A dbt and Lambda repo
+
+Say your infrastructure repo has both `models/marts/` (dbt) and `lambdas/` (Python). Keep the root CLAUDE.md to what every session needs: build commands, the branch workflow, naming conventions. Move the rest into scoped rules:
+
+- `.claude/rules/dbt-marts.md` with `paths: ["models/marts/**"]`: test and naming rules for marts.
+- `.claude/rules/lambda-python.md` with `paths: ["lambdas/**/*.py"]`: handler structure, logging, and boto3 client timeouts.
+
+A session that only touches Terraform never pays for either rule.
+
+### A live example: this hub's own CLAUDE.md
+
+This hub has both a `CLAUDE.md` and an `AGENTS.md`. The first version of its CLAUDE.md started with a link:
+
+```markdown
+# Claude in AI Learning Hub
+
+Read [AGENTS.md](AGENTS.md) first. It holds the shared rules; this file adds the Claude workflow.
+```
+
+Because a CLAUDE.md exists, Claude Code did not load AGENTS.md on its own, and a link does not import anything. The shared rules were only seen if Claude chose to open the file. The current version imports it:
+
+```markdown
+# Claude in AI Learning Hub
+
+@AGENTS.md
+
+The import above loads the shared rules in AGENTS.md into every session (Claude Code reads AGENTS.md only when a repo has no CLAUDE.md, so with this file present a plain link would not load them). This file adds the Claude workflow.
+```
+
+An earlier draft of that note said "Claude Code reads CLAUDE.md, not AGENTS.md", which is wrong in general. This lesson's builder caught it while checking the memory docs, and the note was corrected. The fix is recorded in the Build journal: [decision D-009](../../../journal/decisions/#d-009-the-planners-fixes-to-the-hub-itself) and the [pathway plan entry](../../../journal/2026-11-29-pathway-plan/).
+
+## Exercise
+
+Steps 1 and 3 only read, so run them in your infrastructure repo. Steps 2 and 4 change files, so run them in this hub repo or a scratch sandbox.
+
+**Cost note:** every step is a short session. Opening a few files and running `/memory` or `/context` costs a few thousand tokens at most.
+
+1. **Inventory (your repo, read-only).** Start Claude Code at the repo root and run `/memory`, then `/context all`. Write down every instruction file under **Memory files**. Count the lines in each CLAUDE.md (`(Get-Content CLAUDE.md).Count` in PowerShell). Flag any over 200 lines.
+2. **Scope a rule (hub or sandbox).** Create a folder with a `CLAUDE.md` and a small dbt project on DuckDB (`dbt-duckdb`, a local file; Snowflake works too but is not needed). Put one mart-specific block in the root CLAUDE.md, then move it to `.claude/rules/dbt-marts.md` with `paths:` set to `models/marts/**`. To see it load, add this Python hook:
+
+   `.claude/hooks/log_instructions.py`:
+
+   ```python
+   import json
+   import sys
+   from pathlib import Path
+
+   event = json.load(sys.stdin)
+   line = f"{event.get('load_reason')}\t{event.get('file_path')}\t{event.get('trigger_file_path', '')}\n"
+   with Path(".claude/instructions.log").open("a", encoding="utf-8") as log:
+       log.write(line)
+   ```
+
+   `.claude/settings.local.json` (personal; do not commit it):
+
+   ```json
+   {
+     "hooks": {
+       "InstructionsLoaded": [
+         { "hooks": [{ "type": "command", "command": "python .claude/hooks/log_instructions.py" }] }
+       ]
+     }
+   }
+   ```
+
+   Start a new session from the folder root, ask Claude to read a model in `models/marts/`, then open `.claude/instructions.log`. You should see `session_start` lines for the root CLAUDE.md and a `path_glob_match` line for `dbt-marts.md` with the model as its trigger. Run `/compact`, then read another mart model, and check the log again.
+3. **AGENTS.md check (your repo, read-only).** If your repo has both files, open your CLAUDE.md. Does it import AGENTS.md (`@AGENTS.md`) or only link to it? Before deciding to switch, read both files side by side and list any instructions that contradict each other. Write down your decision; make the change later, on a branch, once the contradictions are gone.
+4. **Clean auto memory (hub).** In a session in this hub repo, run `/memory` and open the auto memory folder. Read `MEMORY.md` and one topic file. Correct or delete one entry that is stale or wrong (if there are none yet, tell Claude "remember that the dbt CI target is `ci`", confirm where it landed, then delete it).
+
+## Self-check
+
+1. A repo has both CLAUDE.md and AGENTS.md, and CLAUDE.md does not import AGENTS.md. What loads by default?
+
+   <details>
+   <summary>Answer</summary>
+
+   Only the CLAUDE.md files (plus your user and managed CLAUDE.md, rules, and auto memory). AGENTS.md is skipped because a CLAUDE.md exists. Add `@AGENTS.md` to CLAUDE.md, or set **Project instructions** to `claude-md-and-agents-md`, to load both.
+
+   </details>
+
+2. Does splitting a long CLAUDE.md into `@imports` reduce its context cost?
+
+   <details>
+   <summary>Answer</summary>
+
+   No. Imported files load together with the CLAUDE.md that imports them. To reduce cost, move instructions into path-scoped rules (which load only for matching files) or skills (which load when used).
+
+   </details>
+
+3. Where does "remember that the dbt CI target is `ci`" get saved?
+
+   <details>
+   <summary>Answer</summary>
+
+   In auto memory for this repository, under `~/.claude/projects/<project>/memory/`, indexed in `MEMORY.md`. It goes into CLAUDE.md only if you ask Claude to add it there.
+
+   </details>
+
+## Sources
+
+Checked on 2026-11-29.
+
+- [How Claude remembers your project](https://code.claude.com/docs/en/memory): scopes and paths, load order and concatenation, the 200-line target, imports, `.claude/rules/` and `paths:`, AGENTS.md and the **Project instructions** setting, auto memory location and limits, `/memory`, `/init`, `claudeMdExcludes`, compaction.
+- [Explore the context window](https://code.claude.com/docs/en/context-window): what loads before you type and what survives compaction.
+- [Hooks reference: InstructionsLoaded](https://code.claude.com/docs/en/hooks): when the event fires, its input fields, and load reasons.

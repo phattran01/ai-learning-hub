@@ -1,0 +1,248 @@
+---
+title: The context window
+description: Know what fills Claude's context before and during a session, what survives compaction, and the five moves that keep it lean.
+sidebar:
+  order: 2
+---
+
+import ContextMeter from '../../../../components/diagrams/ContextMeter.astro';
+
+**Time** 75 min · **Prerequisite** [The agentic loop](../agentic-loop/)
+
+Everything Claude knows about your session lives in one place: the context window. Your instructions, every file it reads, every command output, and its own replies all go in. In the [agentic loop](../agentic-loop/), "gather context" means "put more into this window". This lesson shows what goes in, what stays after compaction, and how to keep it lean.
+
+## Objectives
+
+By the end of this lesson you can:
+
+1. List what loads into context before your first prompt, and read the breakdown from `/context`.
+2. Predict which items survive compaction and which are summarized away.
+3. Choose between `/clear`, `/compact <focus>`, rewind-and-summarize, and delegating to a subagent for a given situation.
+
+## One session, from launch to `/compact`
+
+The meter below plays one session from the Claude Code docs. The numbers are the docs' illustrative example, not a measurement of your setup. The file names come from a TypeScript project; in your world, read `auth.ts` as `fct_orders.sql` and `npm test` as `dbt build`.
+
+<ContextMeter
+	title="What fills the context window"
+	capacity={25000}
+	illustrative="illustrative (from the Claude Code docs example session)"
+	groups={[
+		{ id: 'startup', label: 'Startup', tone: 'blue' },
+		{ id: 'work', label: 'Conversation and reads', tone: 'amber' },
+		{ id: 'rule', label: 'Path-scoped rules', tone: 'amber', hatch: true },
+		{ id: 'summary', label: 'Compaction summary', tone: 'green' },
+		{ id: 'subagent', label: 'Subagent reads', tone: 'purple' },
+	]}
+	secondary={{ label: "Subagent's own window" }}
+	steps={[
+		{
+			label: 'Before you type',
+			detail: 'System prompt, auto memory, environment info, MCP tool names, skill descriptions, and both CLAUDE.md files load before your first prompt: 7,850 tokens. This layer is re-sent with every request.',
+			add: [
+				{ label: 'System prompt', tokens: 4200, group: 'startup' },
+				{ label: 'Auto memory', tokens: 680, group: 'startup' },
+				{ label: 'Environment info', tokens: 280, group: 'startup' },
+				{ label: 'MCP tool names', tokens: 120, group: 'startup' },
+				{ label: 'Skill descriptions', tokens: 450, group: 'startup' },
+				{ label: '~/.claude/CLAUDE.md', tokens: 320, group: 'startup' },
+				{ label: 'Project CLAUDE.md', tokens: 1800, group: 'startup' },
+			],
+		},
+		{
+			label: 'First prompt',
+			detail: 'Your prompt is 45 tokens, tiny next to the startup layer. Running total: 7,895.',
+			add: [{ label: 'Prompt', tokens: 45, group: 'work' }],
+		},
+		{
+			label: 'As Claude works',
+			detail: 'Four file reads, two path-scoped rules that load with matching files (striped), a search, analysis, two edits with formatter hook output, test output, and a summary. Running total: 19,685.',
+			add: [
+				{ label: 'Read auth.ts', tokens: 2400, group: 'work' },
+				{ label: 'Read tokens.ts', tokens: 1100, group: 'work' },
+				{ label: 'Rule api-conventions.md', tokens: 380, group: 'rule' },
+				{ label: 'Read middleware.ts', tokens: 1800, group: 'work' },
+				{ label: 'Read auth.test.ts', tokens: 1600, group: 'work' },
+				{ label: 'Rule testing.md', tokens: 290, group: 'rule' },
+				{ label: 'Search', tokens: 600, group: 'work' },
+				{ label: 'Analysis', tokens: 800, group: 'work' },
+				{ label: 'Edit', tokens: 400, group: 'work' },
+				{ label: 'Formatter hook', tokens: 120, group: 'work' },
+				{ label: 'Edit', tokens: 600, group: 'work' },
+				{ label: 'Hook', tokens: 100, group: 'work' },
+				{ label: 'Test output', tokens: 1200, group: 'work' },
+				{ label: 'Summary', tokens: 400, group: 'work' },
+			],
+		},
+		{
+			label: 'Follow-up with a subagent',
+			detail: "A subagent does the research in its own window (9,890 tokens). Only the follow-up prompt, the call, the subagent's summary, and Claude's response enter the main window: 1,740 tokens. Running total: 21,425.",
+			add: [
+				{ label: 'Subagent work', tokens: 9890, group: 'subagent', meter: 'secondary' },
+				{ label: 'Follow-up prompt', tokens: 40, group: 'work' },
+				{ label: 'Subagent call', tokens: 80, group: 'work' },
+				{ label: 'Subagent summary', tokens: 420, group: 'work' },
+				{ label: 'Response', tokens: 1200, group: 'work' },
+			],
+		},
+		{
+			label: 'End of session',
+			detail: 'A !git status command and an invoked skill body add the last segments. 22,225 tokens are in use.',
+			add: [
+				{ label: '!git status', tokens: 180, group: 'work' },
+				{ label: 'Skill body', tokens: 620, group: 'work' },
+			],
+		},
+		{
+			label: '/compact',
+			detail: 'The conversation collapses into a 1,725-token summary. Startup content stays, the four files read earlier and the skill body come back, and the path-scoped rules are gone until a matching file is touched again. 17,095 tokens are in use.',
+			collapse: { groups: ['work', 'rule'], into: { label: 'Summary', tokens: 1725, group: 'summary' } },
+			restore: [
+				{ label: 'auth.ts', tokens: 2400, group: 'work' },
+				{ label: 'tokens.ts', tokens: 1100, group: 'work' },
+				{ label: 'middleware.ts', tokens: 1800, group: 'work' },
+				{ label: 'auth.test.ts', tokens: 1600, group: 'work' },
+				{ label: 'Skill body', tokens: 620, group: 'work' },
+			],
+			banner: { text: 'Compaction keeps startup content and drops path-scoped rules.' },
+		},
+	]}
+/>
+
+What to notice:
+
+- **The startup layer is paid on every request.** About 7,850 tokens go out before you have asked anything, and they go out again with every turn.
+- **The subagent's 9,890 tokens never touched the main meter.** Only its summary and the call around it did.
+- **Compaction keeps startup content and drops path-scoped rules.** They come back only when Claude touches a matching file again.
+
+## Concepts
+
+### Before you type
+
+Claude Code fills part of the window before your first prompt:
+
+- The **system prompt** (core instructions and tool definitions).
+- Your **CLAUDE.md** files. If your repo has an `AGENTS.md`, Claude can read it in place of CLAUDE.md.
+- **Auto memory**: the first 200 lines or 25 KB of `MEMORY.md`, whichever comes first, while auto memory is on.
+- **MCP tool names.** Full tool definitions are deferred by default and loaded on demand by tool search, so only names and server instructions cost context until Claude uses a tool.
+- **Skill descriptions.** A skill's full body loads only when the skill is used.
+- **Environment info**, such as the working directory, platform, and a git status snapshot.
+
+An output style or `--append-system-prompt` text adds more. Run `/context` at any time for a live breakdown by category, including which CLAUDE.md and auto memory files loaded.
+
+### As Claude works
+
+Every file read, search result, command output, and Claude's own message accumulates. Two things load without you asking:
+
+- **Path-scoped rules** (rules with `paths:` frontmatter) load alongside the files they match.
+- **Hook output** adds a little each time. In the example, a formatter hook fires after each edit.
+
+### Subagents keep reads out
+
+A subagent works in its own context window. Its file reads stay there. When it finishes, only its summary and a small metadata trailer come back to your window. [Subagents](../../claude-code-workflows/subagents/) (L1.5) covers when to use one.
+
+### Compaction
+
+As you approach the limit, Claude Code summarizes the conversation automatically, so a full window does not end your session. The summary keeps your requests and key code snippets, but detailed instructions from early in the conversation can be lost. That is why persistent rules belong in CLAUDE.md, not in chat.
+
+You can steer what the summary keeps: run `/compact` with a focus, like `/compact focus on the API changes`, or add a "Compact Instructions" section to CLAUDE.md.
+
+### What survives compaction
+
+This is the docs' table, and the final state of the diagram:
+
+| Item | After compaction |
+| --- | --- |
+| System prompt and output style | Both still apply |
+| Project-root CLAUDE.md and unscoped rules | Re-injected from disk |
+| Auto memory | Re-injected from disk |
+| Skill descriptions | Rebuilt from your current skills and re-injected |
+| Git status snapshot | A fresh one is read, if the session started with one |
+| The plan from plan mode | Re-injected from disk |
+| Rules with `paths:` frontmatter | Summarized away; reload on demand when a matching file is touched |
+| Nested CLAUDE.md in subdirectories | Summarized away; reload on demand |
+| Files Claude read or edited | Up to five re-read, most recently modified first. A file over 5,000 tokens comes back as a path reference only |
+| Invoked skill bodies | Re-injected, capped at 5,000 tokens per skill and 25,000 total; oldest dropped first |
+| Background commands and background subagents | Keep running |
+| Context that hooks added | Summarized with the rest of the conversation |
+| `SessionStart` hooks matching `compact` | Run again, and their output is added |
+
+Skill bodies are truncated from the end, so put a skill's most important instructions near the top of `SKILL.md`.
+
+### Five moves that keep context lean
+
+| Move | When to use it |
+| --- | --- |
+| `/compact <focus>` | Before a long new task that builds on the current one. You choose what the summary keeps. |
+| `/rewind`, then **Summarize from here** or **Summarize up to here** | To compact only part of the conversation. |
+| `/autocompact <tokens>` (for example `/autocompact 500k`) | To make automatic compaction run earlier. |
+| `/clear` | Between unrelated tasks. The old conversation stays resumable with `/resume`. |
+| Delegate to a subagent | For large reads or research whose details you will not need again. |
+
+### Size versus cost
+
+Fable models, Sonnet 5 and later, Haiku 5.5, and Opus 4.7 and later run with a 1M-token window by default in Claude Code. With compaction near the top of that, running out is rare.
+
+*Paying* for stale context is not rare. Each message is a new API request, and Claude Code re-sends the full context every time. The prompt cache discounts the unchanged part, but only while it is warm: about an hour on a subscription, and five minutes on an API key, cloud provider, or usage credits. A session that has collected three unrelated tasks re-sends all three on every turn of the fourth.
+
+Go deeper later: L4.3 (context windows in the API), L4.4 (where tokens go in a Claude Code session; an optional early detour), and L4.5 (prompt caching).
+
+## Your stack
+
+Say you ask Claude to survey 40 dbt models for incremental-model patterns.
+
+- **Inline**: Claude reads 40 SQL files into your window. They ride along, and are re-sent, for the rest of the session.
+- **Through a subagent**: ask the built-in Explore subagent to survey them and return one short table. The 40 files stay in its window; only the table enters yours.
+
+Then run `/compact focus on the incremental-model decisions`. Your CLAUDE.md conventions, for example "staging models are views, marts are incremental", come back from disk automatically. A path-scoped rule for `models/marts/**` does not, until Claude next touches a mart.
+
+## Exercise
+
+Run this in your infrastructure repo. It only reads files and runs session commands; nothing in the repo changes. Steps 2 and 3 read files on purpose, so they cost tokens: pick medium-sized files and stop after one question each.
+
+1. Start a fresh session in your infrastructure repo and run `/context`. Write down each category, its token count, and which CLAUDE.md and memory files loaded.
+2. Ask a question that makes Claude read three larger files (for example, "Read the main Terraform module, its variables file, and the deploy workflow, and explain how a change reaches production"). Run `/context` again and note what grew.
+3. Run `/clear`. Ask the same kind of question, but add "use a subagent and give me a 5-line summary". Run `/context` and compare with step 2.
+4. Run `/compact focus on <your current decision>` and check with `/context` what came back.
+5. Count the lines of each CLAUDE.md you have. In Git Bash: `wc -l CLAUDE.md ~/.claude/CLAUDE.md`. In PowerShell: `(Get-Content CLAUDE.md).Count`. Note any file over 200 lines for [CLAUDE.md, rules, and auto memory](../../claude-code-workflows/claude-md-and-memory/) (L1.1).
+
+## Self-check
+
+1. A path-scoped rule loaded while Claude edited a matching file. After compaction, is it still in context?
+
+   <details>
+   <summary>Answer</summary>
+
+   No. It loaded into message history, so compaction summarizes it away. It reloads on demand when Claude touches a matching file again. If it must always persist, drop the `paths:` frontmatter or move it to the project-root CLAUDE.md.
+
+   </details>
+
+2. Why does surveying 40 files through a subagent keep your session cheaper?
+
+   <details>
+   <summary>Answer</summary>
+
+   The subagent reads them in its own context window. Only its summary enters yours, so later requests do not keep re-sending those files.
+
+   </details>
+
+3. When do you use `/clear` instead of `/compact`?
+
+   <details>
+   <summary>Answer</summary>
+
+   When you switch to unrelated work: the old history is no use to the next task and costs tokens on every message. Use `/compact` when the next task builds on the current one and you want a summary kept.
+
+   </details>
+
+## Sources
+
+Checked on 2026-11-29.
+
+- [Explore the context window](https://code.claude.com/docs/en/context-window): the example session numbers, what survives compaction, and the five moves.
+- [How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works): what Claude can access at startup, compaction, Compact Instructions, deferred MCP tools.
+- [Best practices: keep cost and context down](https://code.claude.com/docs/en/best-practices#keep-cost-and-context-down): `/clear` between tasks and the cache lifetime summary.
+- [Model configuration: extended context](https://code.claude.com/docs/en/model-config#extended-context): which models use the 1M window by default.
+- [How Claude Code uses prompt caching](https://code.claude.com/docs/en/prompt-caching): re-sending the full context each request, and the cache TTLs.
+- [How Claude remembers your project](https://code.claude.com/docs/en/memory): auto memory load limits, AGENTS.md, path-scoped rules.
+- [Commands](https://code.claude.com/docs/en/commands): `/clear`, `/compact`, `/rewind`.

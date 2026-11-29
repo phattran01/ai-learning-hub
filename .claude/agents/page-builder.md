@@ -16,7 +16,8 @@ Steps:
 2. Reuse an existing diagram component when one fits. If the spec needs a new diagram type, write it as a reusable component with props, following `LoopDiagram.astro`: SVG with theme variables from `src/styles/custom.css`, a pause/play control, click and keyboard step selection, a text details list, an offscreen pause, and no autoplay under `prefers-reduced-motion`. Put its styles in `src/styles/custom.css` under a comment naming the component.
 3. Write the page at `src/content/docs/courses/<course>/<lesson>.mdx` with frontmatter `title`, `description`, and `sidebar.order`. Sections, in order: Objectives, the diagram, Concepts, Your stack, Exercise, Self-check (use `<details>` for answers), Sources.
 4. Use relative links between pages (the site is served under `/ai-learning-hub/`).
-5. Run `npm run build`. Fix every error and broken link until it passes.
+5. Run `npm run build` and fix every error and broken link until it passes. Exception: when other builders run in parallel, do not build. Check your page on the running dev server instead (HTTP 200, title and diagram present); the main session builds once at the end.
+6. Exercises: a read-only step (asking questions, `/context`, plan mode without approving) can run in the learner's own repo. Any step that changes files, settings, hooks, or CI runs in this hub repo or a scratch sandbox.
 
 Do not edit the plan, the journal, `astro.config.mjs`, or another lesson's files. Do not commit.
 

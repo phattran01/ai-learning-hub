@@ -6,3 +6,11 @@ Status values: `not started`, `in progress`, `done`.
 
 | Lesson | Track | Status | Started | Done | Notes |
 | --- | --- | --- | --- | --- | --- |
+| L0.1 agentic-loop | 0 Foundations | not started | | | Built 2026-11-29 (M1) |
+| L0.2 context-window | 0 Foundations | not started | | | Built 2026-11-29 (M1) |
+| L0.3 permissions-and-safety | 0 Foundations | not started | | | Built 2026-11-29 (M1) |
+| L0.4 models-and-effort | 0 Foundations | not started | | | Built 2026-11-29 (M1) |
+| L0.5 extension-map | 0 Foundations | not started | | | Built 2026-11-29 (M1) |
+| L1.1 claude-md-and-memory | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M1) |
+| L1.2 plan-mode | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M1) |
+| L1.3 skills | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M1) |

@@ -72,11 +72,22 @@ The content workflow is exposed as skills: `/learn-start`, `/learn-add`, `/learn
 
 The first pathway plan found three problems in the hub, and all three were fixed:
 
-1. **CLAUDE.md imports AGENTS.md** with `@AGENTS.md`. Claude Code reads CLAUDE.md, not AGENTS.md, so a plain Markdown link left the shared rules unloaded.
+1. **CLAUDE.md imports AGENTS.md** with `@AGENTS.md`. Claude Code reads AGENTS.md only when a repo has no CLAUDE.md, so with a CLAUDE.md present a plain Markdown link left the shared rules unloaded. (Wording corrected while building L1.1: the first version said Claude Code never reads AGENTS.md.)
 2. **The agentic loop diagram shows the docs' three phases** (gather context, take action, verify results) instead of four. Planning is described as the reasoning between tool calls. Accuracy against the docs beats a tidier teaching model.
 3. **Course sidebar groups are listed explicitly** in `astro.config.mjs`, in track order. Starlight's `autogenerate` would sort course folders alphabetically and put Agents and MCP first. `/learn-add` and `/learn-build` add a group whenever they create a course.
 
 - **Why it matters:** the planner checks the hub against the docs, not just the lessons. That is the pattern `/learn-review` repeats.
+
+## D-010: Parallel builders share one dev server; exercises only change things in a sandbox
+
+**Date:** 2026-11-29 · **Status:** accepted
+
+Two rules came out of building milestone M1 with eight builders at once:
+
+1. **Parallel builders do not run `npm run build`.** Eight builds writing to `dist/` at once would collide. The main session starts one dev server, each builder checks its own page there, and the main session runs a single production build at the end. `/learn-build` and `page-builder` now say so.
+2. **Exercise location depends on whether a step changes anything.** Read-only steps (asking questions, `/context`, plan mode without approving) can use the learner's own repos, where they teach the most. Steps that change files, settings, hooks, or CI run in this hub or a scratch sandbox. The first builder brief said "never a production repo" for every step, which moved harmless read-only exercises out of real repos; the brief was corrected mid-run.
+
+- **Why:** builds are the one shared resource parallel builders touch, and real repos are where read-only practice is most useful.
 
 ## D-006: Deploy with GitHub Actions
 

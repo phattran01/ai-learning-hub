@@ -1,0 +1,206 @@
+---
+title: Plan mode
+description: Make Claude explore and propose before it edits, review and edit the plan, and choose how execution is approved.
+sidebar:
+  order: 2
+---
+
+import SequenceFlow from '../../../../components/diagrams/SequenceFlow.astro';
+
+**Time** 75 min · **Prerequisite** [Tools, permissions, and checkpoints](../../foundations/permissions-and-safety/)
+
+Plan mode is one of the permission modes from [Tools, permissions, and checkpoints](../../foundations/permissions-and-safety/). In it, Claude researches and proposes a change but does not make it. You read the plan, fix it, and only then let Claude edit. This lesson covers how to get in and out safely, how to make the plan carry its own verification, and which approval option to pick.
+
+## Objectives
+
+By the end of this lesson you can:
+
+1. Enter plan mode three ways and leave it without accidentally approving.
+2. Write a planning prompt that forces verification steps into the plan.
+3. Choose between the three approval options and edit a plan with `Ctrl+G`.
+
+## Plan, review, then edit
+
+The diagram follows one Terraform refactor from prompt to verified result. Watch the band across the top: it shows the permission mode. While it reads "plan", nothing edits your source.
+
+<SequenceFlow
+	title="Plan, review, then edit"
+	lanes={[
+		{ id: 'you', label: 'You' },
+		{ id: 'claude', label: 'Claude' },
+		{ id: 'plan', label: 'Plan subagent' },
+		{ id: 'repo', label: 'Repo' },
+	]}
+	band={[
+		{ fromStep: 1, label: 'plan (no source edits)', tone: 'neutral' },
+		{ fromStep: 8, label: 'manual (edits need approval)', tone: 'green' },
+	]}
+	messages={[
+		{ from: 'you', to: 'claude', label: '/plan move the bucket into a module…', detail: 'The /plan prefix puts this one prompt in plan mode. The prompt asks for moved blocks, the exact files, and a verification step: terraform plan must show 0 to add, 0 to change, 0 to destroy.' },
+		{ from: 'claude', to: 'repo', label: 'Read main.tf', phase: 'gather', detail: 'Reading files is always allowed in plan mode.' },
+		{ from: 'claude', to: 'repo', label: 'Grep aws_s3_bucket.raw', phase: 'gather', join: true },
+		{ from: 'claude', to: 'plan', label: 'find every reference', phase: 'gather', detail: 'Claude hands the wider search to the built-in Plan subagent. It has read-only tools, and its file reads stay in its own context window. Only its summary comes back.' },
+		{ from: 'plan', to: 'claude', label: 'summary', kind: 'result', phase: 'gather', join: true },
+		{ from: 'claude', to: 'repo', label: 'terraform plan (read-only)', phase: 'gather', detail: 'Exploration: plan mode lets Claude run shell commands, but not edit source. Depending on your setup, the command is reviewed by the auto mode classifier or you are asked to approve it.' },
+		{ from: 'claude', to: 'you', label: 'plan with a Verification section', detail: 'The plan lists the moved blocks, the files to change, and the expected terraform plan output, because the prompt asked for them.' },
+		{ from: 'you', to: 'you', label: 'Ctrl+G: add terraform validate', detail: 'Ctrl+G opens the plan in your text editor. You add a step; Claude works from the edited plan.' },
+		{ from: 'claude', to: 'you', label: 'approval menu: three options', detail: 'Yes, and use auto mode · Yes, manually approve edits · No, keep planning. Shift+Tab here approves the plan, so press Esc if you want to back out.' },
+		{ from: 'you', to: 'claude', label: 'Yes, manually approve edits', join: true, detail: 'Plan mode ends and the session switches to manual mode: each edit asks for your approval.' },
+		{ from: 'claude', to: 'repo', label: 'Edit files (each edit approved)', phase: 'act' },
+		{ from: 'claude', to: 'repo', label: 'terraform plan', phase: 'verify', detail: 'The verification step written into the plan before any change.' },
+		{ from: 'repo', to: 'claude', label: '0 to add, 0 to change, 0 to destroy', kind: 'result', phase: 'verify', join: true },
+	]}
+	notes={[{ atStep: 7, text: 'Shift+Tab here approves; press Esc to back out.', tone: 'warn' }]}
+/>
+
+What to notice: nothing touched your source while the band was grey. The verification command was part of the plan before any file changed, so "done" was defined up front, not after the fact.
+
+## Concepts
+
+### What plan mode does
+
+In plan mode Claude reads files, runs shell commands to explore, and writes a plan. It does not edit your source. Edits stay blocked until you approve the plan.
+
+Shell commands are allowed, but they are still checked. If auto mode is available to you (and the `useAutoModeDuringPlan` setting is on, which is the default), a classifier reviews each command instead of prompting you. Otherwise, any command outside the built-in read-only set asks for your approval. So a `terraform plan` during planning will either be classifier-reviewed or prompt you.
+
+One caveat: in an interactive terminal session where bypass permissions is available, do not rely on plan mode's blocks. The docs warn that an edit or command Claude attempts while planning can run without a prompt there. In non-interactive runs (`claude -p`), Agent SDK sessions, and the VS Code chat panel, plan mode keeps its blocks.
+
+### Entering plan mode
+
+| Way | When to use it |
+| --- | --- |
+| `Shift+Tab` | Cycle modes during a session. The cycle runs `default` → `acceptEdits` → `plan` (from `auto`, the first press goes to `default`). |
+| `/plan <prompt>` | Plan just this one prompt. |
+| `claude --permission-mode plan` | Start the whole session in plan mode. |
+
+To make plan mode the default for a project's terminal sessions, set `permissions.defaultMode` to `"plan"` in `.claude/settings.json`.
+
+### Leaving without approving
+
+- **No approval prompt open**: press `Shift+Tab` to cycle out of plan mode.
+- **At the approval prompt**: press `Esc` first, or choose *No, keep planning*. Pressing `Shift+Tab` at the approval prompt **approves** the plan.
+
+This is the one trap in plan mode. The key that leaves plan mode everywhere else is the key that approves the plan here.
+
+### The approval options
+
+When the plan is ready, Claude shows it and asks how to proceed:
+
+| Option | What happens |
+| --- | --- |
+| *Yes, and use auto mode* | Approve and continue in auto mode. If auto mode is not available to your session, this reads *Yes, auto-accept edits*. If you started with bypass permissions enabled, it offers to switch to bypass permissions instead. |
+| *Yes, manually approve edits* | Approve and review each edit as Claude makes it. |
+| *No, keep planning* | Stay in plan mode and tell Claude what to change. |
+
+Approving ends plan mode and switches the session to the mode that option names. To plan again later, cycle back with `Shift+Tab` or prefix your next prompt with `/plan`. If the `showClearContextOnPlanAccept` setting is on, the menu gains an extra first option that approves and clears the planning context.
+
+Before you pick, press `Ctrl+G` to open the plan in your default text editor and change it directly. This is quicker than describing a small fix in chat.
+
+### Writing a planning prompt
+
+A plan is only as good as what you ask for. Name three things in the prompt:
+
+1. **The outcome**, in concrete terms ("move these two resources into `modules/raw_bucket`").
+2. **What the plan must list** ("the `moved` blocks and the exact files to change").
+3. **How to verify**, as exact commands and expected output ("`terraform plan` must show 0 to add, 0 to change, 0 to destroy"), plus any line not to cross ("do not run apply").
+
+The verification section is the part people skip. Written into the plan, it becomes the check Claude runs at the end, and you can see whether it is the right check before anything changes.
+
+### Around plan mode
+
+- **Plan subagent**: during plan mode, Claude can delegate codebase research to the built-in Plan subagent. It has read-only tools (Write and Edit are denied) and keeps its exploration in a separate context window. More in [Subagents](../subagents/).
+- **Compaction**: the plan Claude wrote in plan mode is re-injected from disk after compaction, so a long session does not lose it. See [The context window](../../foundations/context-window/).
+- **Session title**: accepting a plan gives the session a generated title based on the plan, unless you already named it. That title works with `claude --resume`. See [Sessions and worktrees](../sessions-and-worktrees/).
+- **`opusplan`**: this model alias uses Opus in plan mode and switches to Sonnet for execution. See [Models and effort levels](../../foundations/models-and-effort/).
+
+### When to plan
+
+Plan when the change spans several files, when the code is unfamiliar, or when a mistake has remote consequences: state moves, IAM, anything that touches a shared warehouse. For a one-line fix you can already see, planning costs more tokens and time than it saves.
+
+## Your stack
+
+Refactor a Terraform root module so an S3 bucket and its policy move into a child module, without recreating anything. Plan-mode prompt:
+
+```text
+/plan Plan moving aws_s3_bucket.raw and its policy into modules/raw_bucket.
+Include moved blocks, the exact files to change, and the verification:
+terraform plan must show 0 to add, 0 to change, 0 to destroy. Do not run apply.
+```
+
+A good plan lists the two `moved` blocks, for example:
+
+```hcl
+moved {
+  from = aws_s3_bucket.raw
+  to   = module.raw_bucket.aws_s3_bucket.this
+}
+
+moved {
+  from = aws_s3_bucket_policy.raw
+  to   = module.raw_bucket.aws_s3_bucket_policy.this
+}
+```
+
+and states the expected `terraform plan` result. Before approving, press `Ctrl+G` and add one step: "also run `terraform validate`". Then pick *Yes, manually approve edits* so you see each file change.
+
+The same pattern works for a dbt refactor ("split `stg_orders` into two models; `dbt build --select stg_orders+` must pass and row counts must match") or an Airflow change ("move these three tasks into a TaskGroup; `airflow dags test` must succeed").
+
+## Exercise
+
+This exercise has two parts. Part A is read-only, so it can run in your real infrastructure repo. Part B approves edits, so it runs in a scratch sandbox.
+
+**Cost note:** plan mode reads files and may start a Plan subagent, which uses tokens. Keep the change small (two resources, one module), and stop after one plan in Part A.
+
+**Part A: plan without approving (your infrastructure repo, read-only)**
+
+1. Pick a real multi-file change you were going to make anyway.
+2. Start with `claude --permission-mode plan`. Ask for a plan that includes a "Verification" section with exact commands and expected output, and says not to apply anything.
+3. When the approval menu appears, press `Esc` (not `Shift+Tab`), or choose *No, keep planning*. Confirm with `git status` that nothing changed.
+4. Save the plan text somewhere for Part B's comparison, then exit.
+
+**Part B: plan, edit, approve, compare (scratch sandbox)**
+
+1. Make an empty folder outside any real repo and create a tiny Terraform root with two `terraform_data` resources in `main.tf` (no cloud account needed). Run `terraform init` and `terraform apply` once so local state exists.
+2. Run `claude --permission-mode plan` there and ask: "Plan moving both resources into `modules/data_pair` with `moved` blocks. Verification: `terraform plan` shows 0 to add, 0 to change, 0 to destroy. Do not run apply."
+3. Press `Ctrl+G` and add or remove one step (for example, add `terraform validate`). Save and close the editor.
+4. Choose *Yes, manually approve edits*, and approve each edit as it comes.
+5. When it finishes, compare the plan with the actual diff. Write down one thing the plan missed or got wrong.
+
+## Self-check
+
+1. You are at the plan approval prompt and want to keep planning. Which key do you avoid?
+
+   <details>
+   <summary>Answer</summary>
+
+   `Shift+Tab`, because at the approval prompt it approves the plan. Press `Esc`, or choose *No, keep planning*.
+
+   </details>
+
+2. Can Claude run shell commands in plan mode?
+
+   <details>
+   <summary>Answer</summary>
+
+   Yes, to explore (for example a read-only `terraform plan`). Commands are reviewed by the auto mode classifier or prompt you, depending on your setup. Claude cannot edit your source until you approve the plan.
+
+   </details>
+
+3. After compaction, is the plan lost?
+
+   <details>
+   <summary>Answer</summary>
+
+   No. The plan Claude wrote in plan mode is re-injected from disk after compaction.
+
+   </details>
+
+## Sources
+
+Checked on 2026-11-29.
+
+- [Permission modes](https://code.claude.com/docs/en/permission-modes): entering and leaving plan mode, what it allows, shell command review, the bypass caveat, the approval options, `Ctrl+G`, and the plan-based session title.
+- [Explore the context window](https://code.claude.com/docs/en/context-window#what-survives-compaction): the plan is re-injected from disk after compaction.
+- [Subagents](https://code.claude.com/docs/en/sub-agents): the built-in Plan subagent and its read-only tools.
+- [Model configuration](https://code.claude.com/docs/en/model-config): the `opusplan` alias.
+- [Manage sessions](https://code.claude.com/docs/en/sessions#name-your-sessions): accepting a plan generates a session title.

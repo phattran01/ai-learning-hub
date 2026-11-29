@@ -1,0 +1,225 @@
+---
+title: The extension map
+description: Place CLAUDE.md, rules, skills, subagents, hooks, MCP, workflows, and plugins on one map, and know which to reach for when.
+sidebar:
+  order: 5
+---
+
+import LayerStack from '../../../../components/diagrams/LayerStack.astro';
+import ComparisonMatrix from '../../../../components/diagrams/ComparisonMatrix.astro';
+
+**Time** 60 min · **Prerequisites** [The agentic loop](../agentic-loop/), [The context window](../context-window/), [Tools, permissions, and checkpoints](../permissions-and-safety/), [Models and effort levels](../models-and-effort/)
+
+You already use CLAUDE.md, skills, hooks, and subagents. This lesson puts all of them on one map, so you can see where each plugs into the loop, when it loads, what it costs in context, and which one a new need calls for.
+
+## Objectives
+
+By the end of this lesson you can:
+
+1. Explain where each extension plugs into the loop, when it loads, and what it costs in context.
+2. Choose the right extension for five described situations.
+3. Map your existing `.claude/` setup onto the extension layer and spot misplacements.
+
+## The map
+
+The bottom two layers are what every session has: the model, and the harness around it (built-in tools, permissions, context management). Everything above is the extension layer you add. Watch the groups light up one at a time, then watch five situations pulse the tile that fits each.
+
+<LayerStack
+	title="The extension map"
+	variant="map"
+	legend={[
+		{ tone: 'blue', label: 'model decides' },
+		{ tone: 'amber', label: 'harness enforces' },
+		{ tone: 'neutral', label: 'connection' },
+	]}
+	wrap={{
+		label: 'Plugins',
+		badges: ['packaging'],
+		detail: 'A plugin packages skills, subagents, hooks, and MCP servers into one installable unit, so a second repo gets the same setup with one install.',
+	}}
+	layers={[
+		{
+			label: 'Always on',
+			detail: 'Loaded at session start and paid on every request. Path-scoped rules are the exception: they load only when Claude touches a matching file.',
+			tiles: [
+				{ label: 'CLAUDE.md', tone: 'blue', badges: ['loads: session start', 'cost: every request'] },
+				{ label: 'Rules', tone: 'blue', badges: ['loads: session start or file match', 'cost: every request once loaded'] },
+				{ label: 'Output style', tone: 'blue', badges: ['loads: session start', 'cost: every request'] },
+			],
+		},
+		{
+			label: 'On demand',
+			detail: 'A small footprint at start (names and descriptions), the full content only when used.',
+			tiles: [
+				{ label: 'Skills', tone: 'blue', badges: ['loads: on use', 'cost: low'] },
+				{ label: 'MCP tools', tone: 'neutral', badges: ['loads: on use', 'cost: low'] },
+				{ label: 'Code intelligence', tone: 'neutral', badges: ['loads: after edits, on use', 'cost: low'] },
+				{ label: 'Subagents', tone: 'blue', badges: ['loads: on use', 'cost: isolated'] },
+				{ label: 'Dynamic workflows', tone: 'blue', badges: ['loads: on use', 'cost: isolated'] },
+			],
+		},
+		{
+			label: 'On events',
+			detail: 'Fired by the harness every time their event happens. Zero context unless they return output.',
+			tiles: [{ label: 'Hooks', tone: 'amber', badges: ['loads: on event', 'cost: zero'] }],
+		},
+		{ label: 'Harness: built-in tools, permissions, context management' },
+		{ label: 'Model (whichever Claude model the session runs)' },
+	]}
+	scenarios={[
+		{ label: 'A convention Claude gets wrong twice', tile: 'CLAUDE.md', detail: 'Write it down once in CLAUDE.md, so it is in context every session.' },
+		{ label: 'The same playbook pasted three times', tile: 'Skills', detail: 'Capture it as a skill. Only its description costs context until it is used.' },
+		{ label: 'Copying data from a browser tab Claude cannot see', tile: 'MCP tools', detail: 'Connect that system as an MCP server, so Claude can call it directly.' },
+		{ label: 'A side task floods the conversation', tile: 'Subagents', detail: 'Route it through a subagent. It works in its own context window and returns a summary.' },
+		{ label: 'Something must happen every time', tile: 'Hooks', detail: 'Write a hook. The harness fires it on every matching event; the model does not decide.' },
+	]}
+	aside="Notice: only the amber tile is a guarantee. Everything blue is an instruction the model reads and applies with judgment."
+/>
+
+## Concepts
+
+### The layer on top of the loop
+
+Claude Code is a model plus built-in tools. The official docs call everything you add on top "the extension layer". Each piece plugs into a different part of [the agentic loop](../agentic-loop/):
+
+| Extension | What it adds |
+| --- | --- |
+| **CLAUDE.md** | Persistent context Claude sees every session. |
+| **Rules** (`.claude/rules/`) | CLAUDE.md split into files. With `paths:` frontmatter, a rule loads only when Claude works with matching files. |
+| **Output styles** | Claude's role, tone, and response format for a whole session. One is active at a time. |
+| **Skills** | Reusable knowledge and invocable workflows. You type `/name`, or Claude loads one when its description matches the task. |
+| **Code intelligence** | A language server for symbol navigation and live type errors. Installed as a plugin per language. |
+| **MCP** | Connections to external services and data: a warehouse, a catalog, a browser. |
+| **Subagents** | Their own loops in an isolated context window. Only a summary comes back. |
+| **Dynamic workflows** | A script Claude writes that runs many subagents in the background and returns one result. |
+| **Cross-session messaging** | Claude passes a message from one of your sessions to another. |
+| **Hooks** | A shell command, HTTP request, MCP tool call, prompt, or subagent that runs when Claude Code reaches a lifecycle event (before a tool call, after an edit, at session start). |
+| **Plugins** | Packaging: skills, subagents, hooks, and MCP servers bundled as one installable unit, shared through a marketplace. |
+
+### What each one costs in context
+
+Every extension competes for the same context window ([L0.2](../context-window/)). The docs give each a loading strategy:
+
+| Extension | When it loads | What loads | Context cost |
+| --- | --- | --- | --- |
+| CLAUDE.md | Session start | Full content of each file | Every request |
+| Output style | Session start, and on switch | The active style's instructions (nothing for Default) | Every request |
+| Skills | Session start, and when used | Descriptions at start, full body on use | Low: descriptions on every request |
+| MCP servers | Session start | Tool names; full schemas on demand | Low until a tool is used |
+| Code intelligence | After edits, and on lookup | Diagnostics, symbol locations | Low; often replaces file reads |
+| Subagents | When spawned | A fresh context of their own | Isolated from your session |
+| Hooks | On their event | Nothing | Zero, unless the hook returns output |
+
+Two details are worth knowing. A skill with `disable-model-invocation: true` keeps even its description out of context until you invoke it. And an enabled plugin is part of every session: its skills' and agents' descriptions cost context even when you never use them.
+
+### When to add each one
+
+The docs list a recognizable trigger for each extension. Most teams add them in roughly this order. The table steps through them; click a row for the reason.
+
+<ComparisonMatrix
+	title="When to add each extension"
+	rowHeader="Trigger"
+	columns={['Add']}
+	rows={[
+		{ label: 'A convention or command Claude gets wrong twice', cells: ['CLAUDE.md'], detail: 'Persistent context, loaded every session. A repeated mistake is a CLAUDE.md edit, not a one-off correction in chat.' },
+		{ label: 'You keep asking for shorter answers, or the same format', cells: ['Output style'], detail: 'Sets the role, tone, and format for every response in the session.' },
+		{ label: 'The same starting prompt typed again and again', cells: ['User-invocable skill'], detail: 'Type /name instead of the prompt.' },
+		{ label: 'The same playbook pasted for the third time', cells: ['Skill'], detail: 'Loaded only when relevant; only the description costs context until then.' },
+		{ label: 'Copying data from a browser tab Claude cannot see', cells: ['MCP server'], detail: 'Gives Claude the connection directly.' },
+		{ label: 'Claude reads many files to find where a symbol is defined', cells: ['Code intelligence plugin'], detail: 'A language server answers the lookup instead of broad file reads.' },
+		{ label: 'A side task floods the conversation', cells: ['Subagent'], detail: 'It works in its own window and returns a summary.' },
+		{ label: 'Something must happen every time, without asking', cells: ['Hook'], detail: 'Enforced by the harness, not judged by the model.' },
+		{ label: 'A second repo needs the same setup', cells: ['Plugin'], detail: 'Packages the setup for reuse.' },
+	]}
+/>
+
+### Telling similar features apart
+
+- **Skill vs subagent.** A skill is content loaded *into your* context. A subagent is an isolated worker with *its own* context that returns only a summary. They combine: a subagent can preload skills (`skills:` field), and a skill can run in a forked context (`context: fork`).
+- **CLAUDE.md vs skill.** CLAUDE.md loads every session; a skill loads on demand. Keep CLAUDE.md under about 200 lines and move reference material into skills.
+- **CLAUDE.md vs `.claude/rules/`.** Both are always-on instructions, but a rule can be path-scoped, so a dbt marts convention loads only when Claude touches `models/marts/`.
+- **CLAUDE.md vs output style.** CLAUDE.md holds what Claude should know about the project. An output style holds how Claude responds, and you might switch it off again.
+- **Subagent vs dynamic workflow.** With subagents, Claude decides turn by turn what runs next. In a workflow, a script decides, which suits jobs that outgrow a handful of subagents.
+- **Hook vs skill.** A hook runs deterministically on its event. A skill is instructions Claude interprets, so the outcome can vary. The docs put it plainly: *put guardrails in hooks*. "Never edit `.env`" in CLAUDE.md is a request; a `PreToolUse` hook that blocks the edit is enforcement.
+- **MCP vs skill.** MCP is the connection (tools and data). A skill is the knowledge of how to use it well. They pair: the MCP server reaches your warehouse, the skill knows your schema conventions.
+
+### How layers combine
+
+The same extension can be defined user-wide, per project, in a plugin, or by managed policy. They layer differently:
+
+- **CLAUDE.md files are additive.** Every level contributes. When they conflict, Claude reconciles them with judgment.
+- **Skills and subagents override by name.** One definition wins (for skills: managed, then user, then project). Plugin skills are namespaced, like `/my-plugin:review`, so they do not collide.
+- **MCP servers override by name:** local, then project, then user.
+- **Hooks merge.** Every registered hook from every source fires for its matching event.
+
+## Your stack
+
+Here is a data team's setup placed on the map:
+
+| Need | Extension | Where it sits |
+| --- | --- | --- |
+| dbt commands (`dbt build --select state:modified+`), naming conventions | `CLAUDE.md` | Always on |
+| Marts conventions (grain, surrogate keys) that only matter in marts | `.claude/rules/dbt-marts.md` with `paths: models/marts/**` | Always on, path-scoped |
+| A backfill procedure with side effects | Skill `/backfill-runbook` with `disable-model-invocation: true` | On demand, user-only |
+| Reading table and column metadata from the warehouse catalog | MCP server, read-only credentials | On demand |
+| Blocking `*.tfvars` from ever being staged | `PreToolUse` hook (a Python script) | On events, a guarantee |
+| Auditing every model in a large project without flooding the session | Subagent `model-auditor` on Haiku | On demand, isolated |
+| The team's other dbt repos need all of the above | A plugin | Packaging |
+
+Notice where the guarantee sits. The `.tfvars` rule could be a CLAUDE.md line, but then it is only a request the model might not follow. As a hook it holds every time.
+
+## Exercise
+
+Run this in your infrastructure repo (or your dbt project) and your user folder `~/.claude/`. It only reads files: in step 3, decline any change Claude proposes, and make real edits later in a branch you review.
+
+1. **Inventory.** List everything under `.claude/` and `~/.claude/`: CLAUDE.md files, rules, skills, agents, hooks (in `settings.json` and `settings.local.json`), and MCP servers (`/mcp` shows them). Place each on a copy of the map above: which group, which tone, what it costs.
+2. **Spot misplacements.** In the CLAUDE.md files you found, mark two lines that are really guardrails ("never", "always", "do not stage"). Those are candidates for a hook or a permission deny rule. Then find one hook that only expresses a preference and does not need to hold every time. That is a candidate for deletion or for a CLAUDE.md line.
+3. **Measure and audit.** Run `/context` and note how many tokens skill descriptions and MCP tools take. Then run `/doctor prompt-audit`, which has Claude check your CLAUDE.md files, skills, and other configuration for outdated or conflicting instructions. It needs Claude Code v2.1.283 or later. Read the findings, and decline any edits for now.
+
+**Cost note:** `/context` is free. `/doctor prompt-audit` has Claude read your instruction files, so it costs a normal turn or two of tokens. Run it once.
+
+## Self-check
+
+<details>
+<summary>1. You want `terraform fmt` to run after every edit to a `.tf` file. Which extension?</summary>
+
+A `PostToolUse` hook. It must happen every time, without Claude deciding.
+
+</details>
+
+<details>
+<summary>2. Your team's 300-line warehouse style guide is needed only when writing SQL. Where should it live?</summary>
+
+In a skill (or path-scoped rules), not CLAUDE.md, so it loads only when relevant instead of costing context on every request.
+
+</details>
+
+<details>
+<summary>3. An MCP server gives Claude warehouse access. What adds the knowledge of your schema conventions?</summary>
+
+A skill paired with the MCP server. MCP provides the connection; the skill teaches Claude how to use it well.
+
+</details>
+
+<details>
+<summary>4. Reviewing a failed Airflow run means reading 40 task logs, and you only need the root cause. Which extension?</summary>
+
+A subagent. The logs fill its own context window, and only the summary comes back to yours.
+
+</details>
+
+<details>
+<summary>5. Your CLAUDE.md says "Never commit `backend.hcl`." Claude did it anyway once. What should change?</summary>
+
+Turn it into a guarantee: a `PreToolUse` hook that blocks staging the file (or a permission deny rule). A CLAUDE.md line is an instruction the model applies with judgment, not enforcement.
+
+</details>
+
+## Sources
+
+- [Extend Claude Code (features overview)](https://code.claude.com/docs/en/features-overview): the extension list, context cost table, triggers, comparisons, and layering.
+- [Explore the context window](https://code.claude.com/docs/en/context-window): what loads before you type, path-scoped rules, and what survives compaction.
+- [Best practices](https://code.claude.com/docs/en/best-practices)
+- [Commands](https://code.claude.com/docs/en/commands): `/context` and `/doctor [prompt-audit]`.
+- [Skills: check your setup with /doctor](https://code.claude.com/docs/en/skills#check-your-setup-with-/doctor): what `prompt-audit` checks.
+- [Plugins overview](https://code.claude.com/docs/en/plugins/overview): what a plugin contains and what an enabled plugin costs.

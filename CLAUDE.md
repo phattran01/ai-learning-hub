@@ -2,7 +2,7 @@
 
 @AGENTS.md
 
-The import above loads the shared rules in AGENTS.md into every session (Claude Code reads CLAUDE.md, not AGENTS.md, so a plain link would not load them). This file adds the Claude workflow.
+The import above loads the shared rules in AGENTS.md into every session (Claude Code reads AGENTS.md only when a repo has no CLAUDE.md, so with this file present a plain link would not load them). This file adds the Claude workflow.
 
 The learner wants to learn everything Claude offers (models, effort, agents, Claude Code, the API, token usage and cost, MCP, the apps) and to keep it current. Accuracy against official documentation is the first priority.
 

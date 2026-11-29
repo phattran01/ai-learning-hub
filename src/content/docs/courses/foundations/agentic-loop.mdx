@@ -1,0 +1,191 @@
+---
+title: The agentic loop
+description: See every Claude Code session as one loop of gathering context, taking action, and verifying results, with you able to steer at any point.
+sidebar:
+  order: 1
+---
+
+import LoopDiagram from '../../../../components/diagrams/LoopDiagram.astro';
+import SequenceFlow from '../../../../components/diagrams/SequenceFlow.astro';
+
+**Time:** about 60 minutes · **Prerequisites:** none
+
+## Objectives
+
+By the end of this lesson you can:
+
+1. Name the three phases of the agentic loop and label each tool call in a real transcript with its phase.
+2. Explain what the "agentic harness" is and why the model never touches your files directly.
+3. Interrupt and steer a running session in both ways the docs describe: stop it, or queue a correction.
+
+## The loop
+
+Every Claude Code session runs the same loop. Watch it once, then click through the steps.
+
+<LoopDiagram
+	title="The agentic loop"
+	center={"Model + tools\n= the harness"}
+	steps={[
+		{
+			label: 'Gather context',
+			detail: 'Read files, search, run read-only commands. What is in context is all the model can reason about.',
+		},
+		{
+			label: 'Take action',
+			detail: 'Call a tool: edit a file, run dbt, query through MCP, spawn a subagent. Permissions and hooks decide what is allowed.',
+		},
+		{
+			label: 'Verify results',
+			detail: 'Read the tool result (test output, a plan diff, a row count) and compare it with the goal. Loop again or finish.',
+		},
+	]}
+/>
+
+Notice: the loop has no fixed length. It ends when the goal is met or when Claude needs you.
+
+The same loop, drawn as lanes. Each arrow is one message. The colour shows its phase.
+
+<SequenceFlow
+	title="One fix, lane by lane"
+	lanes={[
+		{ id: 'you', label: 'You' },
+		{ id: 'model', label: 'Claude (model)' },
+		{ id: 'cc', label: 'Claude Code (harness)' },
+		{ id: 'repo', label: 'Repo and warehouse' },
+	]}
+	messages={[
+		{ from: 'you', to: 'model', label: 'unique test on fct_orders fails; fix it' },
+		{ from: 'model', to: 'cc', label: 'Bash: dbt test --select fct_orders', phase: 'gather', detail: 'The model requests a tool call; it cannot run anything itself' },
+		{ from: 'cc', to: 'repo', label: 'runs the command', phase: 'gather' },
+		{ from: 'repo', to: 'cc', label: '1 failure: unique_fct_orders_order_id', kind: 'result', phase: 'gather', join: true },
+		{ from: 'cc', to: 'model', label: 'tool result', kind: 'result', phase: 'gather', join: true },
+		{ from: 'model', to: 'cc', label: 'Grep fct_orders', phase: 'gather' },
+		{ from: 'model', to: 'cc', label: 'Read fct_orders.sql', phase: 'gather', join: true },
+		{ from: 'model', to: 'cc', label: 'Read schema.yml', phase: 'gather', join: true },
+		{ from: 'you', to: 'model', label: 'the dupes come from order_items', kind: 'queued', detail: 'Typed without pressing Esc, so it waits and is read as soon as the current tool calls finish' },
+		{ from: 'model', to: 'cc', label: 'Edit fct_orders.sql', phase: 'act' },
+		{ from: 'model', to: 'cc', label: 'Bash: dbt build --select fct_orders+', phase: 'verify' },
+		{ from: 'cc', to: 'model', label: 'PASS', kind: 'result', phase: 'verify', join: true },
+		{ from: 'model', to: 'you', label: 'summary of the change' },
+	]}
+	notes={[
+		{ atStep: 2, text: 'The model only requests actions; the harness executes them.' },
+		{ atStep: 5, text: 'The queued message lands between tool calls, not mid-command.', tone: 'warn' },
+	]}
+/>
+
+Notice: the model only ever *requests* actions. The harness runs them and feeds the results back. Your queued message lands between tool calls, not in the middle of a command.
+
+## Concepts
+
+### Three phases that blend
+
+When you give Claude a task, it works through three phases: **gather context**, **take action**, and **verify results**. The docs say these phases blend together, and Claude uses tools throughout.
+
+The loop adapts to the task. A question about your code may only need context gathering. A bug fix cycles through all three phases, often several times. Claude decides each step from what the previous step returned, and can chain dozens of actions, changing course along the way.
+
+Planning is not a separate phase. It is the reasoning the model does between tool calls. That reasoning is where the effort level matters (see [Models and effort levels](../models-and-effort/)).
+
+### Models reason, tools act, the harness connects them
+
+The loop has two parts: a **model** that reasons and **tools** that act. Claude Code is the layer around the model. It provides the tools and manages what the model sees. The docs call this layer the **agentic harness**.
+
+So the model never touches your files or your warehouse directly. It sends a tool call request ("run `dbt test`", "read this file"). The harness checks permissions and hooks, runs the tool, and sends the result back as new input. Without tools, the model can only reply with text.
+
+### Five tool categories
+
+The built-in tools fall into five categories:
+
+| Category | What Claude can do |
+| --- | --- |
+| File operations | Read files, edit code, create, rename, and reorganise files |
+| Search | Find files by pattern, search content with regex, explore a codebase |
+| Execution | Run shell commands, start servers, run tests, use git |
+| Web | Search the web, fetch documentation, look up error messages |
+| Code intelligence | See type errors after edits, jump to definitions, find references (needs a code intelligence plugin) |
+
+There are also orchestration tools: spawning subagents, asking you questions, and similar. Skills, MCP, hooks, and subagents add a layer on top of this core loop (see [The extension map](../extension-map/)).
+
+### You are in the loop
+
+You can steer at any point, in two ways:
+
+- **Press `Esc`** to stop Claude immediately. The running tool call is cancelled and Claude waits for your next instruction.
+- **Type a correction and press `Enter`** without stopping. The message shows as queued. If Claude is running tool calls, it reads your message as soon as those calls finish, within the same turn, and adjusts before its next step.
+
+Use `Esc` when Claude is heading the wrong way and the current command should not finish. Queue a message when the current step is fine but you have extra context for the next one.
+
+### Sessions are independent
+
+Each new session starts with a fresh context window, without the history of earlier sessions. Claude Code saves each conversation locally as a plaintext JSONL file under `~/.claude/projects/`, which is what makes resume, fork, and rewind possible. Persistence across sessions comes from CLAUDE.md and auto memory, not from old conversations (see [CLAUDE.md, rules, and auto memory](../../claude-code-workflows/claude-md-and-memory/)).
+
+### The same loop everywhere
+
+The loop and the tools are the same in the terminal, the desktop app, the IDE extensions, Claude Code on the web, Remote Control, and CI pipelines. Only where the code runs and how you see it change. The Agent SDK runs the same loop inside your own program, and shows it as a stream of messages (L2.5, Agent SDK basics).
+
+### Delegate, don't dictate
+
+Because Claude picks its own next step, a good prompt gives the goal and the relevant area, not a list of files to open. "The `unique` test on `fct_orders` fails; the model is in `models/marts/`" is enough. Claude works out which files to read and which commands to run.
+
+## Your stack
+
+Prompt: "The `unique` test on `fct_orders.order_id` fails; fix it." A typical run, labelled by phase:
+
+| # | Tool call | Phase |
+| --- | --- | --- |
+| 1 | `Bash: dbt test --select fct_orders`, read the failure | gather |
+| 2 | `Grep fct_orders`, `Read models/marts/fct_orders.sql`, `Read schema.yml` | gather |
+| 3 | `Edit fct_orders.sql`: fix the join that fans out on `order_items` | act |
+| 4 | `Bash: dbt build --select fct_orders+` passes | verify |
+| 5 | Re-read the diff and report | verify |
+
+The same shape fits the rest of your stack. For a Terraform change, gather is `Read` plus `terraform plan`, act is `Edit`, and verify is `terraform validate` and a second plan. For an Airflow DAG, verify might be `python -m pytest tests/dags/` or a DAG import check.
+
+## Exercise
+
+Run the fix option in this hub repository or a scratch sandbox, never a production repo. The read-only "explain" option is also safe in your own infrastructure repo: ask about a module or DAG there instead.
+
+**Cost note:** each run is one short session. Keep the task small (one file, one test) so it stays at a few thousand tokens.
+
+1. Pick a small, real, low-risk task. Options:
+   - In this hub repo: "Explain what `src/components/diagrams/stepPlayer.ts` does and where it is used."
+   - In a scratch dbt project on DuckDB (`dbt-duckdb`, local file, no warehouse needed): add a `unique` test that fails on purpose, then ask Claude to fix it. Snowflake works too if you have a dev schema, but is not needed.
+2. While Claude works, type one clarifying message and press `Enter` without pressing `Esc`. Watch where it lands.
+3. Start a second run of the same task. This time press `Esc` once while a command is running, then redirect Claude with a new instruction.
+4. Afterwards, list every tool call in a note with its phase (gather, act, verify) and count them. Mark the places where Claude changed course after a tool result. If you want the raw record, the session's JSONL file is under `~/.claude/projects/`.
+
+## Self-check
+
+1. What are the three phases of the agentic loop, and do they run in a fixed order?
+
+   <details>
+   <summary>Answer</summary>
+
+   Gather context, take action, verify results. They blend and repeat. Claude picks the next step from the previous result, so there is no fixed order or length.
+
+   </details>
+
+2. What is the agentic harness?
+
+   <details>
+   <summary>Answer</summary>
+
+   Claude Code itself: the layer around the model that provides the tools and manages the context the model sees. The model requests tool calls; the harness runs them and feeds the results back.
+
+   </details>
+
+3. You type a correction and press `Enter` while Claude is running tools. What happens?
+
+   <details>
+   <summary>Answer</summary>
+
+   It is queued. Claude reads it as soon as the running tool calls finish, within the same turn, and adjusts before its next step. Pressing `Esc` would instead stop Claude and cancel the running call immediately.
+
+   </details>
+
+## Sources
+
+Checked on 2026-11-29.
+
+- [How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works): the three phases, the agentic harness, tool categories, interrupt and steer, sessions, interfaces, delegate don't dictate.
+- [How the agent loop works (Agent SDK)](https://code.claude.com/docs/en/agent-sdk/agent-loop): the same loop as a cycle of tool calls and results, ending when Claude replies with no tool calls.
