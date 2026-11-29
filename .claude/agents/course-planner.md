@@ -14,6 +14,8 @@ Before planning, read:
 2. `docs/plan/learning-pathway.md`: the current plan. Extend it; do not restart it.
 3. `src/components/diagrams/`: the diagram components that already exist, so specs reuse them.
 
+You will often be given doc-scout findings (current facts with sources, gathered in parallel by cheaper agents). Build on them, and fetch the docs yourself only to settle a doubt, fill a gap, or check something the plan depends on.
+
 Rules:
 
 - Verify every Claude feature against current official documentation (code.claude.com/docs, docs.claude.com, platform.claude.com, modelcontextprotocol.io) before planning a lesson on it. Cite the URLs in the spec. If the docs and your memory disagree, the docs win. Flag anything you could not verify.

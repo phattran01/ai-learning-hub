@@ -49,6 +49,23 @@ The Build journal and this decisions log are pages on the site, not files hidden
 
 Astro 7 requires Node 22.23.4 or newer, and the machine had 22.14.0. Node was updated in place to 22.23.5 with `winget upgrade OpenJS.NodeJS.22`, keeping the same major version so other projects are unaffected.
 
+## D-007: Research is split into gathering (Sonnet) and judging (Opus at high effort)
+
+**Date:** 2026-11-29 · **Status:** accepted · **Refines:** D-003
+
+Research now runs in two stages. `doc-scout` agents (Sonnet, medium effort) read the official docs in parallel, one topic each, and return facts with sources. `course-planner` and `fact-checker` (Opus, high effort) do the judging: planning lessons, deciding what is current, and catching wrong or missing content. Building stays on Opus at medium effort.
+
+- **Why:** fetching and extracting from dozens of pages is reading, not reasoning, so Opus at high effort would mostly spend tokens on reading. Splitting it lets research run in parallel and puts the expensive model where judgment matters.
+- **Considered:** Opus at high effort for all research (the original plan: simpler, but slower and costlier for the same facts), and Sonnet for building pages (cheaper, but diagram and example quality matters most there).
+
+## D-008: Slash commands for the content loop
+
+**Date:** 2026-11-29 · **Status:** accepted
+
+The content workflow is exposed as skills: `/learn-add`, `/learn-review`, `/learn-build`, `/learn-next`, `/learn-publish`, and `/journal`. Commands that start several agents or push to GitHub run only when the user types them (`disable-model-invocation: true`).
+
+- **Why:** the same steps (research, plan, build, verify, record) run every time, without having to be re-explained. Each command is also a working example for the skills lesson.
+
 ## D-006: Deploy with GitHub Actions
 
 **Date:** 2026-11-29 · **Status:** accepted

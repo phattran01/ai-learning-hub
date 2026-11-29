@@ -15,8 +15,8 @@ AI Learning Hub: a GitHub Pages site (Astro + Starlight) that teaches one learne
 | `src/content/docs/journal/` | Build journal: dated entries and the decisions log. |
 | `src/components/diagrams/` | Reusable animated diagram components (Astro + SVG). |
 | `src/styles/custom.css` | Site and diagram styles, using Starlight theme variables. |
-| `docs/` | Inputs that are not pages: learner profile, course plan. |
-| `.claude/` | Claude Code agents and skills for this project. |
+| `docs/` | Working files that are not pages: learner profile, course plan (`plan/`), progress tracker, accuracy reviews (`reviews/`). |
+| `.claude/` | Claude Code agents and skills (the `/learn-*` commands) for this project. |
 | `.github/workflows/deploy.yml` | Builds and deploys to GitHub Pages on every push to `main`. |
 
 ## Rules
