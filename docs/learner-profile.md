@@ -40,6 +40,13 @@ Learn everything Claude has to offer, and keep it current: the models, effort le
 
 Updated 2026-11-29: areas 4 and 5 were added when the learner asked to cover everything Claude offers (previously the API was a later elective).
 
+## Exercise defaults (agreed 2026-11-29)
+
+- CI and hook exercises run in this hub repository or a sandbox, never in the infrastructure repo.
+- Warehouse exercises use a local DuckDB file. Snowflake is optional.
+- Token-heavy exercises carry a cost note and stay small.
+- Hook scripts are Python (the learner is on Windows).
+
 ## How this hub is built
 
 - Course planning: Claude Opus at high effort.

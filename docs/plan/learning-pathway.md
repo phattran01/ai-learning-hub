@@ -2116,13 +2116,19 @@ Keep data for big diagrams (PathwayMap, ContextMeter steps, CostCalculator price
 
 Decided by the main session and removed from this list: the hub CLAUDE.md now imports `@AGENTS.md`; the Start-here diagram uses the docs' three phases; course groups are listed explicitly in `astro.config.mjs` in track order.
 
-1. **Exercises in your real repo**: are there changes you don't want made there for practice (CI workflow files, settings, hooks)? If so, CI and hook exercises can use this hub or a sandbox repo instead. Also: do you have GitHub Actions minutes available for the CI exercises?
-2. **Warehouse access for Track 2 and Track 5 pipelines**: is there a dev Snowflake or Databricks schema with a read-only role you can use, or should all MCP, SDK, and pipeline exercises default to a local DuckDB file?
-3. **Token budget, plan, and API access**: dynamic workflows, agent teams, plugin evals, `/goal` evaluators, Track 4 effort sweeps, and Track 5 API exercises (batches, Managed Agents sessions) cost tokens. Which Claude plan are you on, do you have a Claude Console account with an API key for Tracks 4 and 5, and is there a monthly budget the exercises should respect?
-4. **Windows hooks**: should hook exercises use Python scripts (portable on Windows) rather than bash?
-5. **Progress tracking**: do you want per-lesson "done" checkboxes on the site (stored in your browser only), or is `docs/progress.md` with `/learn-next` enough?
-6. **Track 4 detour**: take L4.4 (where tokens go in a Claude Code session) early, right after Track 0, or keep strict track order?
-7. **Claude in Chrome and connectors at work**: may the Track 5 exercises install the Chrome extension and add connectors on the account you use for work, or should those exercises use a personal account?
+**Learner decisions, 2026-11-29** (builders: apply these to every exercise):
+
+- **Exercise location**: CI workflow and hook exercises run in this hub repository or a sandbox repository, never in the learner's infrastructure repo. Other exercises ("explain", "plan", read-only analysis) may use the infrastructure repo.
+- **Warehouse**: MCP, SDK, and pipeline exercises default to a local DuckDB file. Snowflake is an optional variant ("if you have a read-only dev role").
+- **Token cost**: lessons flag token-heavy features (agent teams, dynamic workflows, plugin evals, `/goal` evaluators, effort sweeps, batch and Managed Agents exercises) with a cost note and keep those exercises small. No fixed budget was set.
+- **Hooks on Windows**: hook scripts are Python, not bash.
+
+Still open (not blocking M1):
+
+1. **API access for Tracks 4 and 5**: a Claude Console account and API key are needed for the API exercises. Confirm before M6.
+2. **Progress tracking**: do you want per-lesson "done" checkboxes on the site (stored in your browser only), or is `docs/progress.md` with `/learn-next` enough?
+3. **Track 4 detour**: take L4.4 (where tokens go in a Claude Code session) early, right after Track 0, or keep strict track order?
+4. **Claude in Chrome and connectors at work**: may the Track 5 exercises install the Chrome extension and add connectors on the account you use for work, or should those exercises use a personal account?
 
 ---
 
