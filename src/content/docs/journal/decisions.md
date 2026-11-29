@@ -62,7 +62,7 @@ Research now runs in two stages. `doc-scout` agents (Sonnet, medium effort) read
 
 **Date:** 2026-11-29 · **Status:** accepted
 
-The content workflow is exposed as skills: `/learn-add`, `/learn-review`, `/learn-build`, `/learn-next`, `/learn-publish`, and `/journal`. Commands that start several agents or push to GitHub run only when the user types them (`disable-model-invocation: true`).
+The content workflow is exposed as skills: `/learn-start`, `/learn-add`, `/learn-review`, `/learn-build`, `/learn-next`, `/learn-publish`, and `/journal`. `/learn-start` (added later the same day) is a read-only orientation for the start of a session. It reports where the hub and the learner stand, and flags when a `/learn-review` is due. Commands that start several agents or push to GitHub run only when the user types them (`disable-model-invocation: true`).
 
 - **Why:** the same steps (research, plan, build, verify, record) run every time, without having to be re-explained. Each command is also a working example for the skills lesson.
 

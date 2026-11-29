@@ -10,6 +10,7 @@ The learner wants to learn everything Claude offers (models, effort, agents, Cla
 
 | Command | What it does | Agents it runs |
 | --- | --- | --- |
+| `/learn-start` | Read-only orientation: where the hub and the learner stand (lessons built, progress, unpublished work, open questions, review freshness), then asks what to do | none |
 | `/learn-add <topic> [plan only]` | Researches a topic and adds it as a new course or section: research, plan, build, verify, record | doc-scout ×N → course-planner → page-builder ×N |
 | `/learn-review [area]` | Checks the whole hub (or one area) against current official docs, writes a dated report in `docs/reviews/`, finds coverage gaps, and asks which fixes to apply | doc-scout ×N → fact-checker |
 | `/learn-build <slugs \| course \| next>` | Builds lessons that are already planned | page-builder ×N |
@@ -17,7 +18,7 @@ The learner wants to learn everything Claude offers (models, effort, agents, Cla
 | `/learn-publish` | Builds, fast-forwards `main`, pushes, and confirms the Pages deploy | none |
 | `/journal` | Writes the Build journal entry and decisions for the session | none |
 
-The commands are skills in `.claude/skills/`. All but `/learn-next` and `/journal` run only when the user types them.
+The commands are skills in `.claude/skills/`. All but `/learn-start`, `/learn-next`, and `/journal` run only when the user types them. Start a session with `/learn-start`.
 
 ## Agents, models, and effort
 
