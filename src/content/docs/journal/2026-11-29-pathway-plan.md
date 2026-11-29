@@ -17,6 +17,13 @@ Get a complete, buildable course plan from the `course-planner` agent (Opus, hig
 4. **It found three problems in the hub itself**, which were fixed ([D-009](../decisions/#d-009-the-planners-fixes-to-the-hub-itself)): the AGENTS.md import, the four-step loop diagram, and the sidebar order.
 5. **A follow-up message was sent to the same planner** to add Track 4 (Models, tokens, and cost) and Track 5 (The wider platform, which absorbs the elective). Sending it to the same agent, rather than starting a new one, keeps the research it already did.
 
+6. **The second pass came back** after about 33 more minutes (141 tool calls, about 770k tokens). It added Track 4, Models, tokens, and cost (8 lessons, with a new `CostCalculator` diagram component), and Track 5, The wider platform (10 lessons, absorbing the old elective). The plan now totals 47 lessons and about 81 hours. Its 26 unverified items are tagged `[VERIFY]`.
+7. **The pathway page was updated** with all six tracks, their hours, and the milestones M1 to M7.
+
+## What this run cost
+
+The two planning passes used about 1.27 million subagent tokens. That is the price of Opus at high effort reading roughly 60 official pages. It is also why later research runs through `doc-scout` on Sonnet ([D-007](../decisions/#d-007-research-is-split-into-gathering-sonnet-and-judging-opus-at-high-effort)): most of those tokens were spent reading pages, not reasoning. Track 4 teaches how to measure this.
+
 ## Claude features used, and what they teach
 
 | Feature | How it was used here | Where it is taught |
@@ -38,6 +45,5 @@ Get a complete, buildable course plan from the `course-planner` agent (Opus, hig
 
 ## Next
 
-- Review the planner's second pass (Tracks 4 and 5).
 - Answer the plan's open questions (section 6).
 - Build milestone M1: six diagram components, then eight lessons.

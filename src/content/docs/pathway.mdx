@@ -1,19 +1,37 @@
 ---
 title: Learning pathway
-description: The map of courses, in order, from foundations to agents, MCP, and evaluation.
+description: The map of courses, in order, from foundations to agents, MCP, evaluation, models and cost, and the wider platform.
 ---
 
-:::note[In progress]
-The course planner (Claude Opus, high effort) is designing the full pathway. The working plan is kept in the repository at `docs/plan/learning-pathway.md`, and this page becomes its animated map once the plan is reviewed.
+:::note[Plan ready, lessons being built]
+The course planner (Claude Opus, high effort) designed this pathway from the official documentation on 2026-11-29. The full lesson specs live in the repository at `docs/plan/learning-pathway.md`. This page becomes an animated map once the first lessons are built.
 :::
 
-## Planned tracks
+**47 lessons, about 81 hours: roughly 20 weeks at 4 hours a week.** Take one lesson per sitting: watch the diagram, read the concepts, do the exercise in a real repository, and write a one-line note with `/learn-next done <lesson>`.
 
-| Track | Focus |
+## Tracks
+
+| Track | Focus | Lessons | Hours |
+| --- | --- | --- | --- |
+| 0. Foundations | How Claude Code thinks: the agentic loop, the context window, permissions, models and effort, the extension map | 5 | 6 |
+| 1. Claude Code workflows | CLAUDE.md and memory, plan mode, skills, hooks, subagents, worktrees, parallel agents, loops and scheduling, headless and CI | 10 | 18 |
+| 2. Agents and MCP | MCP concepts, using and building an MCP server for your warehouse, the Agent SDK, a scheduled data-triage agent | 8 | 17 |
+| 3. Prompting and evaluation | Prompt anatomy, examples, structured output, evals, LLM-as-judge, evaluating your own skills | 6 | 11 |
+| 4. Models, tokens, and cost | The model family, effort and thinking, context windows, where tokens go, caching, batch, pricing, choosing model and effort | 8 | 13 |
+| 5. The wider platform | The Claude API, tool use, files and streaming, Managed Agents, the Claude apps, and Claude inside data pipelines | 10 | 16 |
+
+## How the tracks connect
+
+Track 0 is short, but every later lesson points back to one of its five mental models. Track 1 is the core. Tracks 2 and 3 both build on Track 1's skills, hooks, and headless runs. Track 4 turns the model and effort basics from Track 0 into cost-aware choices, and Track 5 applies everything to the wider platform and to your pipelines.
+
+## Milestones
+
+| Milestone | What it covers |
 | --- | --- |
-| 0. Foundations | How Claude Code thinks: the agentic loop, context, tools, permissions, models and effort |
-| 1. Claude Code workflows | CLAUDE.md, plan mode, skills, hooks, subagents, loops and scheduling, worktrees, CI |
-| 2. Agents and MCP | Connecting Claude to data systems with MCP servers and the Agent SDK |
-| 3. Prompting and evaluation | Reliable prompts, structured output, and evals for LLM output on data tasks |
-| 4. Models, tokens, and cost | The model family, effort levels, context windows, token usage, caching, batch, and pricing |
-| 5. The wider platform | The Claude API and SDKs, the Claude apps, artifacts and connectors, and Claude inside data pipelines |
+| M1 | Track 0, plus CLAUDE.md, plan mode, and skills |
+| M2 | Hooks, subagents, sessions and worktrees |
+| M3 | The rest of Track 1, including the setup-review capstone |
+| M4 | Track 2: agents and MCP |
+| M5 | Track 3: prompting and evaluation |
+| M6 | Track 4: models, tokens, and cost |
+| M7 | Track 5: the wider platform |
