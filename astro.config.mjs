@@ -19,9 +19,14 @@ export default defineConfig({
 			sidebar: [
 				{ label: 'Start here', slug: 'start-here' },
 				{ label: 'Learning pathway', slug: 'pathway' },
+				// Course groups are listed explicitly so they appear in track order
+				// (autogenerate would sort the course folders alphabetically).
+				// /learn-add and /learn-build add a group here when they create a course.
 				{
 					label: 'Courses',
-					items: [{ autogenerate: { directory: 'courses' } }],
+					items: [
+						{ label: 'Course catalog', slug: 'courses' },
+					],
 				},
 				{
 					label: 'Build journal',

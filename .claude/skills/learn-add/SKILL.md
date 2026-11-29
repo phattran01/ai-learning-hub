@@ -31,7 +31,7 @@ Show the user the outline it produced: course, lesson titles, one line each. If 
 ## 4. Build (page-builder, Opus at medium effort)
 
 - Start one `page-builder` per lesson. Lessons that do not share files run in parallel. If a new diagram component is needed, build that lesson first (or alone), then the lessons that reuse the component.
-- If the course is new, also create `src/content/docs/courses/<course>/index.mdx` (the course overview, with `sidebar.order: 0`) yourself.
+- If the course is new, also, yourself: create `src/content/docs/courses/<course>/index.mdx` (the course overview, with `sidebar.order: 0`), and add a group for it inside the `Courses` group in `astro.config.mjs`, in track order: `{ label: '<n>. <Course title>', collapsed: true, items: [{ autogenerate: { directory: 'courses/<course>' } }] }`.
 
 ## 5. Verify (main session)
 

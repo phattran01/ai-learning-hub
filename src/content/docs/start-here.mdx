@@ -26,25 +26,23 @@ Here is the first one. It shows the loop that every Claude Code session runs, an
 
 <LoopDiagram
 	title="The agentic loop"
-	center={"One task,\nmany turns"}
+	center={"Model + tools\n= the harness"}
 	steps={[
 		{
 			label: 'Gather context',
-			detail: 'Claude reads what it needs: CLAUDE.md, the files you mention, search results, command output. What is in context decides what it can reason about.',
-		},
-		{
-			label: 'Plan the step',
-			detail: 'It decides the next action toward your goal. Higher effort levels spend more reasoning here before acting.',
+			detail: 'Claude reads what it needs: CLAUDE.md, the files you mention, search results, command output. What is in context is all the model can reason about.',
 		},
 		{
 			label: 'Take action',
 			detail: 'It calls a tool: edit a file, run dbt build, query a warehouse through MCP, or start a subagent. Permissions and hooks decide what is allowed.',
 		},
 		{
-			label: 'Verify result',
-			detail: 'It reads the tool result (a test failure, a plan diff, a row count) and checks it against the goal. Then the loop repeats until the task is done or it needs you.',
+			label: 'Verify results',
+			detail: 'It reads the tool result (a test failure, a plan diff, a row count) and compares it with the goal. Then it loops again, finishes, or asks you.',
 		},
 	]}
 />
+
+The three phases blend and repeat. Claude picks each next step from what the last one returned, and the reasoning between tool calls is where effort level matters. You can steer at any point: `Esc` stops it, and a message typed while it works is read as soon as the current tool calls finish.
 
 The [learning pathway](../pathway/) shows the full map of courses and the order to take them in.

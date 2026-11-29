@@ -66,6 +66,18 @@ The content workflow is exposed as skills: `/learn-add`, `/learn-review`, `/lear
 
 - **Why:** the same steps (research, plan, build, verify, record) run every time, without having to be re-explained. Each command is also a working example for the skills lesson.
 
+## D-009: The planner's fixes to the hub itself
+
+**Date:** 2026-11-29 · **Status:** accepted
+
+The first pathway plan found three problems in the hub, and all three were fixed:
+
+1. **CLAUDE.md imports AGENTS.md** with `@AGENTS.md`. Claude Code reads CLAUDE.md, not AGENTS.md, so a plain Markdown link left the shared rules unloaded.
+2. **The agentic loop diagram shows the docs' three phases** (gather context, take action, verify results) instead of four. Planning is described as the reasoning between tool calls. Accuracy against the docs beats a tidier teaching model.
+3. **Course sidebar groups are listed explicitly** in `astro.config.mjs`, in track order. Starlight's `autogenerate` would sort course folders alphabetically and put Agents and MCP first. `/learn-add` and `/learn-build` add a group whenever they create a course.
+
+- **Why it matters:** the planner checks the hub against the docs, not just the lessons. That is the pattern `/learn-review` repeats.
+
 ## D-006: Deploy with GitHub Actions
 
 **Date:** 2026-11-29 · **Status:** accepted

@@ -1,6 +1,8 @@
 # Claude in AI Learning Hub
 
-Read [AGENTS.md](AGENTS.md) first. It holds the shared rules; this file adds the Claude workflow.
+@AGENTS.md
+
+The import above loads the shared rules in AGENTS.md into every session (Claude Code reads CLAUDE.md, not AGENTS.md, so a plain link would not load them). This file adds the Claude workflow.
 
 The learner wants to learn everything Claude offers (models, effort, agents, Claude Code, the API, token usage and cost, MCP, the apps) and to keep it current. Accuracy against official documentation is the first priority.
 
