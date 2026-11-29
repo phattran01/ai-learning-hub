@@ -1,0 +1,50 @@
+---
+title: Start here
+description: Who this hub is for, how lessons work, and how to read the animated diagrams.
+---
+
+import LoopDiagram from '../../components/diagrams/LoopDiagram.astro';
+
+This hub is a personal course on using Claude well, written for one learner: a data engineer who already uses Claude Code every day and wants the mental models behind it, plus agents, MCP, and prompting skills to match.
+
+## How a lesson works
+
+Every lesson follows the same shape:
+
+1. **Objectives**: what you can do by the end.
+2. **The diagram**: an animated explanation of the core idea. Watch it once, then click through the steps.
+3. **Concepts**: short explanations tied to the official documentation, with links.
+4. **Your stack**: the same idea applied to dbt, Airflow, Spark, Snowflake, Terraform, or AWS.
+5. **Exercise**: something to do in your own repository.
+6. **Self-check**: three questions to confirm it stuck.
+
+## How to read the diagrams
+
+Diagrams play automatically. **Pause** freezes them, and clicking any step jumps to it and shows its detail below. If your system asks for reduced motion, diagrams start paused.
+
+Here is the first one. It shows the loop that every Claude Code session runs, and it is the foundation for most of what follows:
+
+<LoopDiagram
+	title="The agentic loop"
+	center={"One task,\nmany turns"}
+	steps={[
+		{
+			label: 'Gather context',
+			detail: 'Claude reads what it needs: CLAUDE.md, the files you mention, search results, command output. What is in context decides what it can reason about.',
+		},
+		{
+			label: 'Plan the step',
+			detail: 'It decides the next action toward your goal. Higher effort levels spend more reasoning here before acting.',
+		},
+		{
+			label: 'Take action',
+			detail: 'It calls a tool: edit a file, run dbt build, query a warehouse through MCP, or start a subagent. Permissions and hooks decide what is allowed.',
+		},
+		{
+			label: 'Verify result',
+			detail: 'It reads the tool result (a test failure, a plan diff, a row count) and checks it against the goal. Then the loop repeats until the task is done or it needs you.',
+		},
+	]}
+/>
+
+The [learning pathway](../pathway/) shows the full map of courses and the order to take them in.

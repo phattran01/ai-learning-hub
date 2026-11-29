@@ -1,0 +1,183 @@
+---
+/**
+ * LoopDiagram: an animated cycle of steps (e.g. the agentic loop).
+ *
+ * A pulse travels around the ring; the step it last passed is highlighted and
+ * its detail is shown below. Click or press Enter on any step to pause and jump
+ * to it. Autoplay is skipped when the viewer prefers reduced motion, and the
+ * animation pauses while the diagram is offscreen.
+ *
+ * Usage in MDX:
+ *   import LoopDiagram from '../../components/diagrams/LoopDiagram.astro';
+ *   <LoopDiagram title="..." center="..." steps={[{ label: 'Gather context', detail: '...' }, ...]} />
+ */
+interface Step {
+	label: string;
+	detail: string;
+}
+interface Props {
+	title: string;
+	steps: Step[];
+	/** Short text drawn in the middle of the ring. */
+	center?: string;
+	/** Milliseconds the pulse takes to travel from one step to the next. */
+	stepMs?: number;
+}
+
+const { title, steps, center = '', stepMs = 2600 } = Astro.props;
+
+const cx = 240;
+const cy = 220;
+const r = 150;
+const nodeR = 52;
+
+// Place steps evenly around the ring, starting at 12 o'clock, clockwise.
+const nodes = steps.map((step, i) => {
+	const a = -Math.PI / 2 + (i * 2 * Math.PI) / steps.length;
+	// Split the label into at most two lines so it fits inside the node.
+	const words = step.label.split(' ');
+	const mid = Math.ceil(words.length / 2);
+	const lines = words.length > 1 ? [words.slice(0, mid).join(' '), words.slice(mid).join(' ')] : [step.label];
+	return { ...step, lines, x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
+});
+
+const centerLines = center ? center.split('\n') : [];
+---
+
+<figure
+	class="diagram loop-diagram not-content"
+	data-step-ms={stepMs}
+	data-count={steps.length}
+	data-cx={cx}
+	data-cy={cy}
+	data-r={r}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	<svg viewBox="0 0 480 440" role="group" aria-label={title}>
+		<circle class="ring" cx={cx} cy={cy} r={r}></circle>
+		<circle class="ring-flow" cx={cx} cy={cy} r={r}></circle>
+		{/* Drawn before the nodes so it passes behind them, not over their labels. */}
+		<circle class="pulse" r="9" cx={cx} cy={cy - r}></circle>
+		{
+			centerLines.map((line, i) => (
+				<text class="center-text" x={cx} y={cy + (i - (centerLines.length - 1) / 2) * 22} text-anchor="middle" dominant-baseline="middle">
+					{line}
+				</text>
+			))
+		}
+		{
+			nodes.map((n, i) => (
+				<g class="node" data-index={i} tabindex="0" role="button" aria-label={`Step ${i + 1}: ${n.label}`}>
+					<circle cx={n.x} cy={n.y} r={nodeR} />
+					<text class="node-num" x={n.x} y={n.y - nodeR + 16} text-anchor="middle">
+						{i + 1}
+					</text>
+					{n.lines.map((line, j) => (
+						<text
+							class="node-label"
+							x={n.x}
+							y={n.y + 6 + (j - (n.lines.length - 1) / 2) * 16}
+							text-anchor="middle"
+							dominant-baseline="middle"
+						>
+							{line}
+						</text>
+					))}
+				</g>
+			))
+		}
+	</svg>
+	<div class="diagram-controls">
+		<button type="button" class="play-toggle" aria-pressed="true">Pause</button>
+		<span class="readout" aria-live="polite"></span>
+	</div>
+	<ol class="diagram-details">
+		{
+			nodes.map((n, i) => (
+				<li data-index={i}>
+					<strong>{n.label}.</strong> {n.detail}
+				</li>
+			))
+		}
+	</ol>
+</figure>
+
+<script>
+	const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.loop-diagram')) {
+		const stepMs = Number(fig.dataset.stepMs);
+		const count = Number(fig.dataset.count);
+		const cx = Number(fig.dataset.cx);
+		const cy = Number(fig.dataset.cy);
+		const r = Number(fig.dataset.r);
+		const pulse = fig.querySelector<SVGCircleElement>('.pulse')!;
+		const nodes = [...fig.querySelectorAll<SVGGElement>('.node')];
+		const details = [...fig.querySelectorAll<HTMLLIElement>('.diagram-details li')];
+		const toggle = fig.querySelector<HTMLButtonElement>('.play-toggle')!;
+		const readout = fig.querySelector<HTMLElement>('.readout')!;
+
+		// t is measured in steps: t = 2.5 means halfway between step 3 and step 4.
+		let t = 0;
+		let playing = !reduceMotion;
+		let visible = true;
+		let last: number | null = null;
+		let active = -1;
+
+		const render = () => {
+			const a = -Math.PI / 2 + ((t % count) * 2 * Math.PI) / count;
+			pulse.setAttribute('cx', String(cx + r * Math.cos(a)));
+			pulse.setAttribute('cy', String(cy + r * Math.sin(a)));
+			const idx = Math.floor(t) % count;
+			if (idx !== active) {
+				active = idx;
+				nodes.forEach((n, i) => n.classList.toggle('active', i === idx));
+				details.forEach((d, i) => d.classList.toggle('active', i === idx));
+				readout.textContent = `Step ${idx + 1} of ${count}`;
+			}
+		};
+
+		const frame = (now: number) => {
+			if (playing && visible) {
+				if (last !== null) t += (now - last) / stepMs;
+				last = now;
+			} else {
+				last = null;
+			}
+			render();
+			requestAnimationFrame(frame);
+		};
+
+		const setPlaying = (p: boolean) => {
+			playing = p;
+			toggle.textContent = p ? 'Pause' : 'Play';
+			toggle.setAttribute('aria-pressed', String(p));
+			fig.classList.toggle('paused', !p);
+		};
+
+		const jumpTo = (i: number) => {
+			setPlaying(false);
+			t = i;
+			render();
+		};
+
+		toggle.addEventListener('click', () => setPlaying(!playing));
+		nodes.forEach((n, i) => {
+			n.addEventListener('click', () => jumpTo(i));
+			n.addEventListener('keydown', (e) => {
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					jumpTo(i);
+				}
+			});
+		});
+
+		new IntersectionObserver(([entry]) => {
+			visible = entry.isIntersecting;
+		}).observe(fig);
+
+		setPlaying(playing);
+		render();
+		requestAnimationFrame(frame);
+	}
+</script>

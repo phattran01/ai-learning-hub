@@ -1,0 +1,41 @@
+# Learner profile
+
+The single input that tailors every course in this hub. Update it as you grow; the course planner reads it first.
+
+Last updated: 2026-11-29
+
+## Who
+
+- Role: data engineer, learning new tools as part of growing in the role.
+- Learning style: visual. Animated diagrams and infographics first, text second. Learns by doing real work and documenting it.
+
+## Current toolkit
+
+| Area | Tools |
+| --- | --- |
+| Languages | Python, SQL |
+| Cloud and infrastructure | AWS, Terraform, GitHub Actions |
+| Orchestration and transformation | Airflow, dbt |
+| Compute and warehouses | Spark, Databricks, Snowflake |
+
+Examples in lessons should use these tools (a dbt model, an Airflow DAG, a Terraform module, a Snowflake query), not generic web-app examples.
+
+## Claude experience
+
+- Uses Claude Code daily on a real infrastructure project (Terraform, AWS, GitHub Actions, Python Lambdas), with CLAUDE.md, AGENTS.md, skills, hooks, and subagents already set up.
+- Still wants the fundamentals done properly: what subagents are and when to use them, loops (`/loop`, scheduled and self-paced runs), effort levels, plan mode, context management, and "everything like that".
+- So: skip "what is a chatbot", but do not skip the mental models behind features already in use.
+
+## Focus areas, in priority order
+
+1. Claude Code workflows: CLAUDE.md, skills, hooks, subagents, effort levels, plan mode, loops, sessions and worktrees.
+2. Agents and MCP: building agents and MCP servers that connect to data systems (warehouses, orchestrators, catalogs).
+3. Prompting and evaluation: writing reliable prompts and testing LLM output quality.
+
+Not a current focus: the Claude API inside data pipelines (extraction, batch, caching). It can come later as an elective.
+
+## How this hub is built
+
+- Course planning: Claude Opus at high effort.
+- Page building: Claude Opus at medium effort.
+- Everything is documented in the Build Journal on the site, so building the hub is itself a lesson.

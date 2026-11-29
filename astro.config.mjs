@@ -1,0 +1,34 @@
+// @ts-check
+import { defineConfig } from 'astro/config';
+import starlight from '@astrojs/starlight';
+
+// GitHub Pages project site: https://phattran01.github.io/ai-learning-hub/
+// `base` must match the repository name, or every asset and link 404s on Pages.
+export default defineConfig({
+	site: 'https://phattran01.github.io',
+	base: '/ai-learning-hub',
+	integrations: [
+		starlight({
+			title: 'AI Learning Hub',
+			description: 'Animated, hands-on lessons for using Claude well, tailored to a data engineer.',
+			social: [
+				{ icon: 'github', label: 'GitHub', href: 'https://github.com/phattran01/ai-learning-hub' },
+			],
+			customCss: ['./src/styles/custom.css'],
+			lastUpdated: true,
+			sidebar: [
+				{ label: 'Start here', slug: 'start-here' },
+				{ label: 'Learning pathway', slug: 'pathway' },
+				{
+					label: 'Courses',
+					items: [{ autogenerate: { directory: 'courses' } }],
+				},
+				{
+					label: 'Build journal',
+					collapsed: true,
+					items: [{ autogenerate: { directory: 'journal' } }],
+				},
+			],
+		}),
+	],
+});

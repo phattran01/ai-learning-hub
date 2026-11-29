@@ -1,0 +1,32 @@
+---
+title: AI Learning Hub
+description: Animated, hands-on lessons for using Claude well, tailored to a data engineer.
+template: splash
+hero:
+  tagline: Learn Claude Code, agents, MCP, and prompting through animated diagrams, with examples from a real data engineering stack.
+  actions:
+    - text: Start here
+      link: /ai-learning-hub/start-here/
+      icon: right-arrow
+    - text: See the pathway
+      link: /ai-learning-hub/pathway/
+      icon: open-book
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid stagger>
+	<Card title="Visual first" icon="seti:image">
+		Every lesson is built around an animated diagram you can pause, step through, and click.
+	</Card>
+	<Card title="Your stack" icon="seti:db">
+		Examples use Python, SQL, dbt, Airflow, Spark, Snowflake, Terraform, and AWS, not toy apps.
+	</Card>
+	<Card title="Do it for real" icon="rocket">
+		Each lesson ends with an exercise in your own repository and a short self-check.
+	</Card>
+	<Card title="Built in the open" icon="pencil">
+		The Build journal records how this site is made with Claude, so the process is a lesson too.
+	</Card>
+</CardGrid>
