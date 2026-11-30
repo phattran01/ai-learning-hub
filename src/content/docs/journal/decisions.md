@@ -93,4 +93,6 @@ Two rules came out of building milestone M1 with eight builders at once:
 
 **Date:** 2026-11-29 · **Status:** accepted
 
-`.github/workflows/deploy.yml` builds the site with the official `withastro/action` and publishes it with `actions/deploy-pages` on every push to `main`. The repository's Pages source must be set to **GitHub Actions** (a one-time settings change).
+`.github/workflows/deploy.yml` builds the site with the official `withastro/action` and publishes it with `actions/deploy-pages` on every push to `main`. The repository's Pages source must be set to **GitHub Actions** (a one-time settings change, done on 2026-11-29 when M1 was first published).
+
+- **Cost:** none. GitHub doesn't bill standard runners for public repositories or for Pages, and the first deploy ran even while the account's private-repo Actions usage was blocked.

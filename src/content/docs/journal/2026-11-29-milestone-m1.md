@@ -50,9 +50,12 @@ About 1.19 million subagent tokens: 244k for the component builder, 104k to 132k
 - **Component gaps, left for later:** `ComparisonMatrix` has no filter chips, `DialSelector` has no notice caption, its prompt bubble fits only about 34 characters, and `LayerStack` cannot animate the skill "splice" step. Each lesson works around its gap with text.
 - **Animation looked frozen in a hidden browser pane.** The browser throttles animation frames when the pane is hidden. Step jumps and readouts confirmed the code was working.
 
+## Published
+
+M1 went live the same day at https://phattran01.github.io/ai-learning-hub/. The learner's account had GitHub Actions blocked for private-repo usage, so the first push was a test. The deploy workflow still ran, because GitHub doesn't bill standard runners for public repositories or for Pages. The build passed; the deploy step failed only because Pages was not turned on yet. With the learner's yes, Pages was enabled with the **GitHub Actions** source (`gh api -X POST repos/<owner>/<repo>/pages -f build_type=workflow`), and rerunning the failed job deployed the site.
+
 ## Next
 
 - Study M1: start with `/learn-next`, which recommends L0.1.
-- Decide when to publish (`/learn-publish`). Nothing has been pushed yet.
 - Build M1.5 (the `PathwayMap` component) and M2 when ready (`/learn-build next`).
 - Answer the plan's open questions before M6 (API access for Track 4).
