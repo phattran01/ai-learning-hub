@@ -1,0 +1,357 @@
+---
+title: Loops, goals, and scheduling
+description: Keep Claude working with /loop (time), /goal (condition), or a Stop hook (your logic), and pick the right scheduler for work that must outlive a session.
+sidebar:
+  order: 8
+---
+
+import Timeline from '../../../../components/diagrams/Timeline.astro';
+import ComparisonMatrix from '../../../../components/diagrams/ComparisonMatrix.astro';
+
+**Time:** about 90 minutes · **Prerequisites:** [Hooks](../hooks/)
+
+Normally Claude stops after a turn and waits for you. This lesson covers the features that start the next turn without you. Three of them keep the current session going; three more run work outside your open session. For each one, ask: who decides when the next turn starts, and who decides when it ends?
+
+## Objectives
+
+By the end you can:
+
+1. Run fixed-interval, self-paced, and maintenance `/loop`s, and stop each correctly.
+2. Write a `/goal` condition the evaluator can actually judge.
+3. Choose between `/loop`, Desktop scheduled tasks, cloud scheduled tasks, and GitHub Actions for a recurring job.
+
+## Who starts the next turn?
+
+Three separate sessions, the same 70 minutes. Each column is 10 minutes. On the top lane a tall tick is when the task is **due**, and the whisker under it shows how late it **runs**. On the middle lane each tick is one iteration. On the bottom lane each dot is a turn starting, and each cross or check is the evaluator's verdict.
+
+<Timeline
+	title="A clock, Claude, or an evaluator"
+	variant="lanes"
+	illustrative
+	lanes={[
+		{ id: 'fixed', label: 'fixed /loop 10m', sublabel: 'a clock decides', tone: 'blue' },
+		{ id: 'self', label: 'self-paced /loop', sublabel: 'Claude decides', tone: 'purple' },
+		{ id: 'goal', label: '/goal', sublabel: 'an evaluator decides', tone: 'accent', end: 5.8 },
+	]}
+	events={[
+		{ lane: 'fixed', at: 1, kind: 'tick', jitter: 0.3, label: 'due every 10 min, runs 3 min late each time' },
+		{ lane: 'fixed', at: 2, kind: 'tick', jitter: 0.3 },
+		{ lane: 'fixed', at: 3, kind: 'tick', jitter: 0.3 },
+		{ lane: 'fixed', at: 4, kind: 'tick', jitter: 0.3 },
+		{ lane: 'fixed', at: 5, kind: 'tick', jitter: 0.3 },
+		{ lane: 'fixed', at: 6, kind: 'tick', jitter: 0.3 },
+		{ lane: 'fixed', at: 7, kind: 'tick', jitter: 0.3 },
+		{ lane: 'fixed', at: 7.45, kind: 'end', label: 'you cancel' },
+		{ lane: 'self', at: 1, kind: 'tick', label: 'build running: 2 min' },
+		{ lane: 'self', at: 1.22, kind: 'tick' },
+		{ lane: 'self', at: 1.44, kind: 'tick' },
+		{ lane: 'self', at: 1.66, kind: 'tick' },
+		{ lane: 'self', at: 1.88, kind: 'tick' },
+		{ lane: 'self', at: 2.1, kind: 'tick' },
+		{ lane: 'self', at: 2.32, kind: 'tick', label: 'PR quiet: 45 min' },
+		{ lane: 'self', at: 6.82, kind: 'end', label: 'PR merged: Claude ends it' },
+		{ lane: 'goal', at: 1, kind: 'marker', label: 'goal set: turn 1' },
+		{ lane: 'goal', at: 2.6, kind: 'block', label: 'not yet met: 3 tests failing', tone: 'amber' },
+		{ lane: 'goal', at: 2.85, kind: 'marker' },
+		{ lane: 'goal', at: 4.2, kind: 'block', label: 'not yet met: 1 test failing', tone: 'amber' },
+		{ lane: 'goal', at: 4.45, kind: 'marker' },
+		{ lane: 'goal', at: 5.8, kind: 'pass', label: 'met: goal clears' },
+	]}
+	steps={[
+		{ label: 'All three start', detail: 'The fixed loop has a cron schedule, every 10 minutes, with a fixed delay added. The self-paced loop runs, sees a running build, and picks a short wait. The goal starts its first turn at once.' },
+		{ label: 'Claude changes pace', detail: 'The fixed loop is due again and runs the same 3 minutes late. The self-paced loop has checked every 2 minutes; the build finishes, so Claude picks a long wait and prints why. The goal’s first turn ends, the evaluator says no, and the second turn starts straight away.' },
+		{ label: 'Clock and goal work', detail: 'The clock keeps firing the fixed loop, although nothing has changed. The self-paced loop waits. The goal works without a pause.' },
+		{ label: 'Second verdict', detail: 'The goal’s second turn ends. The evaluator’s reason becomes guidance for the third turn.' },
+		{ label: 'The goal ends itself', detail: 'The evaluator confirms the condition. The goal clears and control returns to you.' },
+		{ label: 'The wait is over', detail: 'The self-paced loop wakes, sees that the pull request is merged, and ends on its own because the job is done.' },
+		{ label: 'You end the last one', detail: 'The fixed loop would keep firing until it expires. You ask Claude to cancel it.' },
+	]}
+/>
+
+Notice what each lane depends on. The **clock** keeps firing whether or not anything changed. **Claude** adjusts the pace to what it saw. The **evaluator** leaves no gap: the next turn starts when the previous one finishes.
+
+## Concepts
+
+### Three ways to keep a session running
+
+| Approach | Next turn starts when | Stops when |
+| --- | --- | --- |
+| `/goal` | The previous turn finishes | A model confirms the condition or judges it impossible, a turn fails on an error you have to fix, or you run `/goal clear` |
+| `/loop` | A time interval elapses | You stop it, or the loop ends on its own |
+| [Stop hook](../hooks/) | The previous turn finishes | Your own script or prompt decides |
+
+A goal is a shortcut for the current session. A Stop hook lives in a settings file, applies to every session in that file's scope, and can run a script when the check must be deterministic. [Auto mode](../../foundations/permissions-and-safety/) is a different thing: it removes prompts inside a turn, while `/goal` removes the prompts between turns.
+
+### The forms of `/loop`
+
+| You type | Form | What happens |
+| --- | --- | --- |
+| `/loop 5m check the deploy` | Fixed interval | Claude turns the interval into a cron expression, schedules it, and confirms the cadence and a job ID |
+| `/loop check the deploy` | Self-paced | After each iteration Claude picks a delay between one minute and one hour, and prints the delay and the reason |
+| `/loop` | Maintenance | Runs the built-in maintenance prompt, or your `loop.md`, at a pace Claude chooses |
+| `/loop 15m` | Maintenance, fixed | The same prompt on a fixed schedule |
+
+**Intervals.** The units are `s`, `m`, `h`, and `d`. The interval can come first (`30m`) or last (`every 2 hours`). Seconds round up to a minute, because cron works in minutes. An interval that isn't a clean cron step, such as `7m` or `90m`, is rounded to the nearest one that is, and Claude tells you which it picked.
+
+**Self-paced, or no polling at all.** When you leave out the interval, Claude may use the Monitor tool instead: a background script whose output lines reach Claude as they appear. That avoids polling and is often cheaper. A watch has a deadline, 30 minutes at most, after which Claude can start it again. On Windows, Monitor needs Git Bash installed.
+
+**The maintenance prompt** works through three things in order: unfinished work from the conversation; the current branch's pull request (review comments, failed CI, merge conflicts); then cleanup passes such as bug hunts, when nothing else is pending. Pushes and deletes still go through your permission checks.
+
+**`loop.md`** replaces that prompt. `.claude/loop.md` in the project wins over `~/.claude/loop.md`. It is plain Markdown, and it is ignored when you type a prompt after `/loop`. Edits apply from the next iteration. Content beyond 25,000 bytes is cut off.
+
+**A skill can be the prompt**, as in `/loop 20m /review-pr 1234`, but only if Claude may invoke that [skill](../skills/) on its own. Built-in commands such as `/clear`, MCP prompts, and skills with `disable-model-invocation: true` arrive as plain text instead of running.
+
+### Stopping a loop
+
+| What is running | How to stop it |
+| --- | --- |
+| Self-paced loop, waiting | `Esc` on an empty prompt, or `Ctrl+C` while Claude is idle. `Pending wakeup cancelled` confirms it. |
+| Fixed loop, or a task you scheduled by asking | Ask Claude: "cancel the deploy check loop". `Esc` and `Ctrl+C` do **not** stop it. |
+| A monitor | Ask Claude to cancel it, or end the session |
+| `/goal` | `/goal clear` |
+
+In a [background session](../parallel-agents/) you have attached to, `Ctrl+C` doesn't stop a waiting self-paced loop; pressed twice, it detaches and leaves the loop running. Press `Esc` first if you want it stopped.
+
+Some loops end without you. Claude can end a self-paced loop when the task is complete, and the loop also stops if an iteration ends without scheduling the next one. A loop of either kind expires after **30 days**. A recurring task that expires fires one final time, then deletes itself.
+
+### How scheduled prompts run
+
+- **They belong to the session.** Tasks fire only while Claude Code is running and idle. A prompt that comes due during a turn waits until the turn ends. Closing the terminal stops them, unless you move the session to the background first.
+- **No catch-up.** If several runs come due during a long turn, the task fires once when Claude is free.
+- **Resume.** `claude --continue` and `--resume` restore tasks scheduled with `CronCreate`, except expired recurring tasks and one-shots whose time has passed. A self-paced `/loop` isn't restored; run it again.
+- **Local time.** Cron expressions are read in your time zone.
+- **Limit.** A session holds up to 50 scheduled tasks.
+- **Tools.** Claude uses `CronCreate`, `CronList`, and `CronDelete`. You can just ask: "what scheduled tasks do I have?"
+- **One-shot reminders** need no `/loop`: "in 45 minutes, check whether the integration tests passed". The task deletes itself after it runs.
+
+**Jitter.** Claude Code deliberately shifts run times, so that many sessions don't call the API at the same moment:
+
+| Schedule | When a run starts |
+| --- | --- |
+| Every 5 minutes (`*/5 * * * *`, what `/loop 5m` creates) | 4 minutes 45 seconds after the previous run, just before a five-minute prompt cache would expire |
+| Every 10 minutes | 0 to 5 minutes late |
+| Every 30 minutes | 0 to 15 minutes late |
+| Every hour or less often | 0 to 30 minutes late |
+| One-shot at `:00` or `:30` | Up to 90 seconds early |
+| One-shot at any other minute | Not shifted |
+
+The general rule for recurring tasks is up to half the gap to the next run, at most 30 minutes. An evenly spaced task gets the same delay every time, which is why the whiskers in the diagram are equal. When the time of a one-shot matters, choose a minute off the hour and half hour.
+
+### `/goal`: work until a condition holds
+
+```text
+/goal <condition>
+```
+
+Setting a goal starts a turn immediately, with the condition as the instruction. There is one goal per session, and a new one replaces the old. After each turn, a **small fast model** reads the condition and the conversation so far and returns a verdict with a reason:
+
+| Verdict | What happens |
+| --- | --- |
+| Not yet met | Claude starts another turn, guided by the reason |
+| Met | The goal clears and is recorded as achieved |
+| Impossible | The goal clears and is recorded as failed, with the reason |
+
+The evaluator **runs no commands and reads no files**. It sees only what Claude surfaced in the conversation. So a strong condition has four parts:
+
+1. **One measurable end state**: a test result, an exit code, a file count.
+2. **A stated check**: how Claude must prove it, such as "`git status` is clean".
+3. **Constraints**: what must not change on the way.
+4. **A bound**: "or stop after 20 turns".
+
+The limit is 4,000 characters. "The code is clean" has none of the four parts.
+
+| Command | Effect |
+| --- | --- |
+| `/goal` | Shows the condition, time, turns evaluated, tokens spent, and the latest reason |
+| `/goal clear` | Removes the goal (`/clear` does too) |
+| `claude -p "/goal ..."` | Runs the whole loop in one [headless](../headless-and-ci/) call. In Git Bash, put `MSYS_NO_PATHCONV=1` in front, or the leading `/` is rewritten as a Windows path |
+
+When things go wrong:
+
+- **An error you must fix** (such as a failed login, no credit, an unavailable model, or a context overflow that compaction can't clear) clears the goal. Fix it and set the goal again.
+- **Other errors** keep the goal. In an interactive session, a dropped connection or overloaded server is retried, at most three times, before the goal pauses; a rate or usage limit pauses it directly.
+- **Several turns in a row without tool use**: Claude Code stops the loop with a warning and leaves the goal set. Evaluation resumes after your next prompt.
+- **Background work still running** when a turn ends: the evaluation waits for a turn that ends with none running.
+
+A goal does not change the permission mode. In Manual mode, Claude still asks before tool calls your settings don't already allow, so use auto mode if you want turns to run unattended. `/goal` is part of the hooks system: it follows the same workspace trust rule, and it is unavailable when `disableAllHooks` is on or managed settings set `allowManagedHooksOnly`.
+
+### What it costs
+
+Every iteration is a turn, and each one **sends your full context**, including while you are away. Keep the session small (a fresh one is best), prefer longer intervals or Monitor, and stop what you no longer need. For `/goal`, evaluation tokens are billed on top of the turns themselves, so include a bound. `/usage` can show a **Loops** row for each of your heaviest recent loops.
+
+### Work that must outlive the session
+
+The first three columns follow the Claude Code docs table. GitHub Actions is added for comparison.
+
+<ComparisonMatrix
+	title="Which scheduler?"
+	rowHeader="Question"
+	columns={['Cloud', 'Desktop', '/loop', 'GitHub Actions']}
+	rows={[
+		{ label: 'Runs on', cells: ['Cloud, Anthropic-managed by default', 'Your machine', 'Your machine', 'A GitHub-hosted or self-hosted runner'], detail: 'An organization can route cloud tasks to a self-hosted environment instead.' },
+		{ label: 'Requires machine on', cells: ['No', 'Yes', 'Yes', 'No'], detail: 'A Desktop task also needs the app open and the computer awake; closing the laptop lid puts it to sleep. With a self-hosted runner, that runner must be up.' },
+		{ label: 'Requires open session', cells: ['No', 'No', 'Yes', 'No'], detail: 'Only /loop lives inside a session you keep open. The others start their own session or job.' },
+		{ label: 'Persistent across restarts', cells: ['Yes', 'Yes', 'Restored on --resume, with exceptions', 'Yes'], detail: 'For /loop, the exceptions include self-paced loops, expired tasks, and one-shots whose time has passed. A GitHub Actions schedule is a workflow file on the default branch; in a public repository it is disabled after 60 days without repository activity.' },
+		{ label: 'Access to local files', cells: ['No (fresh clone)', 'Yes', 'Yes', 'No (what the job checks out)'], detail: 'Anything uncommitted or gitignored on your laptop is invisible to a fresh clone.' },
+		{ label: 'MCP servers', cells: ['Connectors configured per task', 'Config files and connectors', 'Inherits from session', 'Configured in the workflow'], detail: 'All your connectors are included in a cloud task by default, and it can use them for writes. Remove the ones it does not need.' },
+		{ label: 'Permission prompts', cells: ['Auto mode by default', 'Configurable per task', 'Inherits from session', 'No one to ask: you grant tools in the workflow'], detail: 'A cloud or Desktop run that does hit a prompt waits until you open its session and answer.' },
+		{ label: 'Customizable schedule', cells: ['Yes', 'Yes', 'Yes', 'Yes'], detail: 'Cloud tasks can also start on an API call or a GitHub event.' },
+		{ label: 'Minimum interval', cells: ['1 hour', '1 minute when Claude sets it, 1 hour in the forms', '1 minute', '5 minutes'], detail: 'GitHub may also delay or drop scheduled runs under high load, such as at the start of the hour.' },
+	]}
+/>
+
+Read it from your job's needs. Needs local files: Desktop. Must run with the laptop closed: cloud or GitHub Actions. Just needs watching while you work: `/loop`.
+
+**Cloud scheduled tasks** were called **routines**, and the old name remains in places: the address `claude.ai/code/routines`, the `/routines` alias, some menus, the API path. They are in research preview (checked on 2026-11-30) on Pro, Max, Ultra, Team, and Enterprise plans.
+
+- Create them at [claude.ai/code/routines](https://claude.ai/code/routines), in the Desktop app, or with `/schedule` in the CLI. `/schedule` needs a claude.ai login, not an API key.
+- Triggers: a schedule, an HTTP call to the task's own API endpoint, or a GitHub event. One task can have several, and a task needs no schedule.
+- Each run starts from a clone of the default branch, unless your prompt says otherwise (a pull request event can start from that pull request's head), and pushes to a `claude/`-prefixed branch unless your prompt directs it elsewhere.
+- A five-field cron expression is in **UTC** unless it has a `CRON_TZ=` prefix. The presets use your local time. A run set exactly on the hour can start several minutes late.
+- Runs count against your plan's usage, and anything a run does through GitHub or a connector appears as you. **Succeeded** means the session ended without a reported failure, not that the work was done: read the transcript.
+
+**Desktop scheduled tasks** start a fresh session in a local folder.
+
+- Create them in the **Code** tab under **Scheduled** (some apps still say **Routines**), with **Only on this computer** turned on, or ask Claude in a Desktop session.
+- A run starts a few minutes after its time, by an offset that is constant per task.
+- A run is skipped while the computer sleeps. When the app starts or the computer wakes, Desktop starts **one** catch-up run for the most recently missed time in the last seven days. So a 9 a.m. task can run at 11 p.m.: put guardrails in the prompt.
+- By default a run works on the folder as it is, uncommitted changes included. Select **Worktree** in the Edit form for [isolation](../sessions-and-worktrees/).
+- Click **Run now** once after you create it, and answer its prompts with "always allow" where that is acceptable, so later runs don't stall.
+
+**GitHub Actions** with a `schedule` trigger belongs to [Headless Claude and CI](../headless-and-ci/).
+
+## Your stack
+
+**Same kind of wait, two loops:**
+
+```text
+/loop 10m run `airflow dags list-runs daily_orders` and tell me when today's run has succeeded or failed. Only report; change nothing.
+
+/loop watch the dbt CI run on my branch and fix lint failures. Edit only files under models/.
+```
+
+(Airflow 2 needs `-d daily_orders`.) The first can keep a steady rhythm: you only want to hear about one event. The second is better self-paced, because short waits make sense only while CI is running. Cancel the first by asking; stop the second with `Esc` while it waits.
+
+**A goal, improved.** Take this first draft:
+
+```text
+/goal dbt build --select state:modified+ exits 0 with no new test failures, no files outside models/ are changed, or stop after 15 turns
+```
+
+It has an end state, a constraint, and a bound. But "new" failures need a baseline that nobody printed, and nothing shows which files changed. `state:modified` also needs a manifest to compare with. This version can be judged from the output:
+
+```text
+/goal `dbt build --select state:modified+ --state path/to/prod-artifacts --target dev` exits 0, and `git status --short` lists only files under models/. Run both commands at the end of each turn and show their output. Do not delete, skip, or weaken a test. Or stop after 15 turns.
+```
+
+The "do not weaken a test" line matters: deleting the failing test is also a way to reach exit code 0.
+
+**Jobs that outlive the session:**
+
+| Job | Choose | Why |
+| --- | --- | --- |
+| Every morning, read last night's dbt run results and post a summary of failures as a comment on a tracking issue | Cloud scheduled task | Runs with the laptop closed. It sees only what is in the repository, so your pipeline must commit the results; `target/` is normally gitignored. |
+| Weekly drift check with a read-only `terraform plan -detailed-exitcode` | GitHub Actions schedule | CI can already hold the cloud credentials and state access. The exit code decides: 0 no changes, 1 error, 2 changes. Claude is needed only to explain a 2. |
+| Daily check of a local DuckDB file | Desktop scheduled task | Needs a file that exists only on your machine |
+| Watch a Spark backfill until lunch | `/loop` | Only useful while you are here |
+
+Don't let an unattended schedule run `terraform apply` or write to a production warehouse. Let it report, and decide yourself.
+
+## Exercise
+
+**Cost note:** every iteration and goal turn is a full model turn. Use a fresh session for each part, let loops run only two or three times, and stop them before you leave.
+
+**Part 1: watch, read only (your own repo).** You need the GitHub CLI and a branch with a CI run.
+
+1. Type `/loop check CI for my current branch with gh run list and summarize any failure. Only report; change nothing.` Read the delay and the reason at the end of the iteration.
+2. While it waits, press `Esc` on the empty prompt. Look for `Pending wakeup cancelled`. (If Claude chose Monitor instead of a wakeup, ask it to cancel the monitor.)
+3. Start the same check with `/loop 5m` in front. Note the cadence and job ID. When Claude is idle, press `Esc`, then ask "what scheduled tasks do I have?" The loop is still there. Ask Claude to cancel it, and list again.
+
+**Part 2: a goal (scratch sandbox).** In PowerShell, outside any other repository:
+
+```powershell
+mkdir loops-sandbox
+cd loops-sandbox
+git init -b main
+Set-Content .gitignore "__pycache__/", ".claude/"
+Set-Content orders.py "def total(rows):", "    return 0", "", "def dedupe(rows):", "    return rows"
+Set-Content test_orders.py "import unittest", "from orders import total, dedupe", "", "class T(unittest.TestCase):", "    def test_total(self):", "        self.assertEqual(total([{'amount': 2}, {'amount': 3}]), 5)", "    def test_dedupe(self):", "        self.assertEqual(dedupe([{'id': 1}, {'id': 1}]), [{'id': 1}])"
+git add .
+git commit -m "base"
+claude
+```
+
+1. Accept the trust dialog, then set the goal:
+
+   ```text
+   /goal `python -m unittest -v` exits 0 and `git status --short` lists only orders.py. Show the output of both at the end of each turn. Fix only one failing test per turn, then end the turn. Or stop after 6 turns.
+   ```
+
+2. Approve the prompts. After each verdict, press `Ctrl+O` and read the evaluator's reason. The one-test rule should give you at least one "not yet met". If Claude fixes both tests in one turn, see whether the reason mentions the rule.
+3. Run `/goal` to see turns and tokens. Then say what the evaluator would have had to go on if you had written "the code is clean".
+
+**Part 3: a `loop.md` (same sandbox, new session).**
+
+1. Create `.claude/loop.md`:
+
+   ```markdown
+   Run `python -m unittest` and report the result in one line.
+   Do not edit, commit, or push anything.
+   ```
+
+2. Type `/loop 1m` and wait for a run. Change "one line" to "exactly five words" in the file, save, and watch the next run pick it up.
+3. Ask Claude to cancel the loop, confirm with "what scheduled tasks do I have?", and exit.
+
+Then, on paper, draft a `loop.md` for your real repo. What should it check, what may it change, and what must it never do?
+
+## Self-check
+
+<details>
+<summary>1. How do you stop <code>/loop 5m check the deploy</code>?</summary>
+
+Ask Claude to cancel it, or wait for the 30-day expiry. `Esc` stops only a self-paced loop that is waiting for its next iteration.
+
+</details>
+
+<details>
+<summary>2. Why is "the code is clean" a weak <code>/goal</code> condition?</summary>
+
+The evaluator reads only the conversation and can't run checks. A condition needs a measurable end state that Claude's own output demonstrates, such as a command that exits 0.
+
+</details>
+
+<details>
+<summary>3. A nightly job must run when your laptop is closed and needs no local files. Which option?</summary>
+
+A cloud scheduled task, or a GitHub Actions schedule.
+
+</details>
+
+<details>
+<summary>4. Your <code>/loop 10m</code> came due three times during one long turn. How many times does it fire afterwards?</summary>
+
+Once, when Claude becomes idle. There is no catch-up for each missed interval.
+
+</details>
+
+<details>
+<summary>5. You set a goal in Manual mode and go to lunch. What do you probably find?</summary>
+
+A permission prompt. A goal does not change the permission mode; to run unattended, pair it with auto mode and a bound.
+
+</details>
+
+## Sources
+
+Checked on 2026-11-30.
+
+- [Run prompts on a schedule](https://code.claude.com/docs/en/scheduled-tasks) (Claude Code docs): `/loop` forms, intervals, `loop.md`, stopping, jitter, expiry, limits, and the comparison table.
+- [Keep Claude working toward a goal](https://code.claude.com/docs/en/goal) (Claude Code docs): conditions, verdicts, failures, background work, evaluation cost.
+- [Automate work with scheduled tasks](https://code.claude.com/docs/en/routines) (Claude Code docs): cloud scheduled tasks, triggers, UTC cron, permissions, limits, where the name routines remains.
+- [Schedule recurring tasks in Claude Code Desktop](https://code.claude.com/docs/en/desktop-scheduled-tasks) (Claude Code docs): local tasks, schedule options, missed runs, permissions.
+- [Claude Code GitHub Actions](https://code.claude.com/docs/en/github-actions) (Claude Code docs): scheduled runs and granting tools.
+- [Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) (GitHub docs): the 5-minute minimum, delays, the default branch, the 60-day rule.
+- [Tools reference](https://code.claude.com/docs/en/tools-reference) (Claude Code docs): Monitor, including on Windows; `ScheduleWakeup` and the Cron tools.
+- [Manage costs](https://code.claude.com/docs/en/costs) (Claude Code docs): scheduled tasks send the full context; the Loops rows in `/usage`.
+- [Cloud environments](https://code.claude.com/docs/en/cloud-environments) (Claude Code docs): the built-in GitHub tools of cloud sessions, including posting comments.
+- [Airflow CLI](https://airflow.apache.org/docs/apache-airflow/stable/cli-and-env-variables-ref.html), [dbt selection methods](https://docs.getdbt.com/reference/node-selection/methods), and [terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan): the commands in Your stack.

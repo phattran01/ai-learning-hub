@@ -12,6 +12,8 @@ import ComparisonMatrix from '../../../components/diagrams/ComparisonMatrix.astr
 import FileTree from '../../../components/diagrams/FileTree.astro';
 import Timeline from '../../../components/diagrams/Timeline.astro';
 import FanOut from '../../../components/diagrams/FanOut.astro';
+import DecisionTree from '../../../components/diagrams/DecisionTree.astro';
+import PipelineFlow from '../../../components/diagrams/PipelineFlow.astro';
 
 This page is a draft: it appears in `astro dev` and is left out of production builds. Each component below uses sample data from the M1 lesson specs in `docs/plan/learning-pathway.md`. Check each one in light and dark mode, at phone width, with the keyboard, and with reduced motion turned on.
 
@@ -599,5 +601,208 @@ This page is a draft: it appears in `astro dev` and is left out of production bu
 		{ label: 'Fan out', detail: 'Six and three.', action: 'fanOut', workers: 4 },
 		{ label: 'Read', detail: 'Each in its own window.', action: 'work', workers: [40, 22] },
 		{ label: 'Fan in', detail: 'Two short reports.', action: 'fanIn', main: 9 },
+	]}
+/>
+
+### L1.7: pipeline variant, a workflow with adversarial verification
+
+<FanOut
+	variant="pipeline"
+	title="Audit 40 mart models, then challenge every claim"
+	items={{ count: 40, label: 'mart models', one: 'model' }}
+	limits={{ concurrency: 16 }}
+	script={{ label: 'Workflow script', note: 'holds the loop, the queue, and every intermediate result' }}
+	conversation={{ note: 'Free for other work while the script runs.', start: 6, resultLabel: 'only the final table' }}
+	phases={[
+		{ id: 'discover', label: 'Discover', note: '1 agent lists the models', badges: ['agent()'], agents: 1, holds: 'found', tone: 'blue' },
+		{ id: 'audit', label: 'Audit', note: '1 agent per model: is the key tested?', badges: ['pipeline()'], agents: 'perItem', drop: { label: 'tests present', count: 31 } },
+		{ id: 'verify', label: 'Verify', note: '1 agent per claim tries to disprove it', badges: ['pipeline()'], agents: 'perItem', tone: 'amber', drop: { label: 'rejected', items: [
+			{ label: 'dim_date', reason: 'test in another file' },
+			{ label: 'fct_refunds', reason: 'unique key combination' },
+			{ label: 'dim_currency', reason: 'tested under its alias' },
+		] } },
+		{ id: 'synthesize', label: 'Synthesize', note: '1 agent writes one table', badges: ['agent()'], agents: 1, holds: 'confirmed', tone: 'green' },
+	]}
+	result={{
+		label: 'Final table: 6 models',
+		columns: ['model', 'missing', 'verified'],
+		rows: [
+			['fct_orders', 'unique', 'yes'],
+			['dim_users', 'not_null', 'yes'],
+			['… 4 more', '', ''],
+		],
+	}}
+	notes={[
+		{ atStep: 1, text: 'The script, not the conversation, holds the loop.' },
+		{ atStep: 3, text: '16 agents run; the other 24 models wait for a free slot.', tone: 'warn' },
+		{ atStep: 6, text: 'Rejected claims never reach the table, or your context.' },
+		{ atStep: 7, text: 'Your context gets only the final table.' },
+	]}
+	steps={[
+		{ label: 'Ask', detail: 'You ask for a workflow; Claude writes a script and the runtime starts it in the background', signal: 'start' },
+		{ label: 'Discover', detail: 'One agent lists the mart models and returns them as structured output', flow: { discover: { running: 1, waiting: 40 } } },
+		{ label: 'Audit', detail: 'One auditor per model, as many at once as the cap allows', flow: { audit: { running: 16, waiting: 24 } } },
+		{ label: 'Keep the slots full', detail: 'A finished model frees a slot; each claim goes straight to Verify without waiting for the rest of the audit', flow: { audit: { running: 12, waiting: 8, dropped: 15 }, verify: { running: 4, waiting: 1 } } },
+		{ label: 'Drain the queue', detail: 'The audit is done; the last claims are being challenged', flow: { audit: { dropped: 31 }, verify: { running: 7, dropped: 2 } } },
+		{ label: 'Reject and synthesize', detail: 'Claims that did not survive the challenge drop out; one agent reads the rest', flow: { verify: { dropped: 3 }, synthesize: { running: 1, waiting: 6 } } },
+		{ label: 'Return the result', detail: 'The run ends and the table lands in the conversation', flow: { synthesize: { waiting: 6 } }, signal: 'result', context: 8 },
+	]}
+/>
+
+### Pipeline without items: fixed agents per phase, no cap
+
+<FanOut
+	variant="pipeline"
+	title="Research, plan, build, review"
+	script={{ label: 'Main session', note: 'coordinates the agents' }}
+	conversation={{ label: 'The session window' }}
+	phases={[
+		{ id: 'research', label: 'Research', badges: ['sonnet', 'medium', 'read-only'], agents: 4, tone: 'blue' },
+		{ id: 'plan', label: 'Plan', badges: ['opus', 'high'], tone: 'purple' },
+		{ id: 'build', label: 'Build', badges: ['opus', 'medium'], agents: 3 },
+		{ id: 'review', label: 'Review', badges: ['opus', 'high'], tone: 'purple' },
+	]}
+	steps={[
+		{ label: 'Research', detail: 'Four scouts read in parallel', flow: { research: { running: 4 } }, context: 10 },
+		{ label: 'Plan', detail: 'One planner writes the spec', flow: { plan: { running: 1 } }, context: 14 },
+		{ label: 'Build', detail: 'Three builders', flow: { build: { running: 3 } }, context: 18 },
+		{ label: 'Review', detail: 'One checker', flow: { review: { running: 1 } }, context: 20 },
+	]}
+/>
+
+## DecisionTree
+
+### L1.7: which parallel approach, with a follow-up question
+
+<DecisionTree
+	title="Which parallel approach?"
+	root="who"
+	followUp="files"
+	nodes={[
+		{ id: 'who', question: 'Who coordinates?', options: [
+			{ label: 'Claude, inside one conversation', to: 'subagents' },
+			{ label: 'Me: I dispatch and check back', to: 'view' },
+			{ label: 'Claude supervises peers who must talk', to: 'teams' },
+			{ label: 'A script, for dozens to hundreds of agents or cross-checked results', to: 'workflow' },
+		] },
+		{ id: 'subagents', leaf: 'Subagents', note: 'Workers report back to one session', tone: 'blue' },
+		{ id: 'view', leaf: 'Agent view', badge: 'research preview', note: 'claude agents', tone: 'purple' },
+		{ id: 'teams', leaf: 'Agent teams', badge: 'experimental', note: 'A lead plus teammates with a shared task list', tone: 'amber' },
+		{ id: 'workflow', leaf: 'Dynamic workflow', note: 'Intermediate results stay in script variables', tone: 'green' },
+		{ id: 'files', question: 'Do they edit the same files?', options: [
+			{ label: 'Yes', to: 'worktrees' },
+			{ label: 'No', to: 'asis' },
+		] },
+		{ id: 'worktrees', leaf: 'Add worktrees', note: 'For agent teams, give each teammate its own files', tone: 'accent' },
+		{ id: 'asis', leaf: 'Nothing to add', tone: 'neutral' },
+	]}
+	walkthroughs={[
+		{ label: 'Survey 40 models', path: ['who', 'subagents', 'files', 'asis'], detail: 'Read-only work that one session delegates and collects.' },
+		{ label: 'Audit 300 models with verification', path: ['who', 'workflow', 'files', 'asis'], detail: 'Too many agents to steer by hand, and every finding is checked by a second agent.' },
+		{ label: 'Incident with three hypotheses', path: ['who', 'teams', 'files', 'asis'], detail: 'Teammates message each other to disprove theories; they read logs and edit nothing.' },
+	]}
+	notes={[{ atStep: 4, text: 'Agent teams do not isolate teammates: if they edit, partition the files.', tone: 'warn' }]}
+/>
+
+### Nested gates, long labels, no follow-up
+
+<DecisionTree
+	title="Does this job need an agent?"
+	root="complex"
+	nodes={[
+		{ id: 'complex', question: 'Complexity: is the job open-ended, with steps you cannot list in advance?', options: [
+			{ label: 'No, and one call is enough', to: 'single' },
+			{ label: 'No, but it has several fixed stages', to: 'flow' },
+			{ label: 'Yes', to: 'value' },
+		] },
+		{ id: 'single', leaf: 'Messages API single call', note: 'Cost note: one request per item; batch and cache it' },
+		{ id: 'flow', leaf: 'Workflow: your code orchestrates the calls', badge: 'your code', note: 'Cost note: a fixed number of calls per run' },
+		{ id: 'value', question: 'Value: is it worth the cost and latency?', options: [
+			{ label: 'No', to: 'runner' },
+			{ label: 'Yes', to: 'host' },
+		] },
+		{ id: 'runner', leaf: 'Tool runner', badge: 'beta', tone: 'blue' },
+		{ id: 'host', question: 'Who hosts the loop and the sandbox?', options: [
+			{ label: 'My own CI or servers', to: 'sdk' },
+			{ label: 'Anthropic', to: 'managed' },
+		] },
+		{ id: 'sdk', leaf: 'Agent SDK', note: 'Cost note: tokens', tone: 'purple' },
+		{ id: 'managed', leaf: 'Managed Agents', badge: 'beta', note: 'Cost note: tokens plus session-hours', tone: 'amber' },
+	]}
+	walkthroughs={[
+		{ label: 'Classify rows', path: ['complex', 'single'] },
+		{ label: 'Extract, validate, load', path: ['complex', 'flow'] },
+		{ label: 'Investigate a failing pipeline', path: ['complex', 'value', 'host', 'sdk'], detail: 'Open-ended work across repos and logs.' },
+	]}
+/>
+
+## PipelineFlow
+
+### L1.9: one workflow, two ways in, one stop
+
+<PipelineFlow
+	title="One workflow file, two ways in"
+	stages={[
+		{ id: 'event', label: 'GitHub event', note: 'PR opened, @claude comment, or cron', detail: 'An event on the repository starts the workflow.' },
+		{ id: 'checkout', label: 'actions/checkout', detail: 'The runner checks out the repository, so Claude can read the code.' },
+		{ id: 'action', label: 'claude-code-action@v1', detail: 'The action starts Claude Code with the inputs on the card.', card: { title: 'inputs', items: [{ name: 'prompt' }, { name: 'claude_args' }] } },
+		{ id: 'loop', label: 'Claude loop', detail: 'Claude works in a loop and can only use the allowed tools.', fence: { label: 'allowed tools only', loop: true } },
+	]}
+	gates={[
+		{ id: 'who', after: 'event', label: 'write access check', detail: 'Who may trigger the action (schedule events skip this check)' },
+		{ id: 'perms', after: 'checkout', label: 'permissions block', detail: 'What the GitHub token may do' },
+		{ id: 'turns', after: 'loop', label: '--max-turns', detail: 'A limit on the number of agentic turns' },
+	]}
+	outputs={[
+		{ id: 'comment', label: 'PR comment' },
+		{ id: 'log', label: 'run log' },
+		{ id: 'artifact', label: 'artifact' },
+	]}
+	runs={[
+		{
+			label: 'Interactive',
+			entry: { text: '@claude review the incremental logic' },
+			output: 'comment',
+			cards: { action: { prompt: '(not set)' } },
+			at: { action: 'No prompt input, so the action answers the comment.', comment: 'Claude replies on the pull request.' },
+		},
+		{
+			label: 'Automation',
+			entry: { text: 'Every weekday at 06:00', icon: 'clock' },
+			skips: ['who'],
+			output: 'log',
+			cards: { action: { prompt: '/dbt-model-review', claude_args: '--max-turns 8 --allowedTools "Read,Grep,Glob"' } },
+			at: { action: 'A prompt input is given, so the action runs at once.', log: 'There is no comment to answer, so the result goes to the run log.' },
+		},
+		{
+			label: 'No write access',
+			entry: { text: '@claude approve this please' },
+			path: ['event'],
+			stopsAt: 'who',
+			at: { who: 'The commenter has no write access and is not a listed bot.' },
+		},
+	]}
+	notes={[{ atStep: 5, text: 'Two different fences: permissions limits the GitHub token; --allowedTools limits Claude’s tools.' }]}
+/>
+
+### Loop back, split outputs, values on a card
+
+<PipelineFlow
+	title="Extract, check, and retry"
+	stages={[
+		{ id: 'docs', label: 'S3 docs', detail: 'The raw documents.' },
+		{ id: 'model', label: 'Claude with schema', note: 'guarantees shape, not truth', detail: 'Claude returns JSON.', fence: { label: 'schema constraint', tone: 'purple' }, tone: 'purple', card: { items: [{ name: 'model', value: 'claude-sonnet-5-5' }] } },
+		{ id: 'json', label: 'JSON', detail: 'One object per document.' },
+		{ id: 'score', label: 'Score card', note: 'accuracy', detail: 'Code grades the rows.' },
+	]}
+	gates={[{ id: 'pyd', after: 'json', label: 'Pydantic range check' }]}
+	outputs={[
+		{ id: 'ok', label: 'warehouse table', note: 'valid rows' },
+		{ id: 'bad', label: 'review queue', note: 'invalid rows', tone: 'amber' },
+	]}
+	loopBack={{ from: 'score', to: 'model', label: 'change one thing' }}
+	runs={[
+		{ label: 'Retry once', entry: { text: 'A messy invoice', icon: 'none' }, path: ['docs', 'model', 'json', 'score', 'model', 'json', 'score'], output: ['ok', 'bad'], at: { score: ['Accuracy is too low.', 'Accuracy is fine.'] } },
+		{ label: 'Out of range', entry: { text: 'A negative total', icon: 'none' }, path: ['docs', 'model', 'json'], stopsAt: 'pyd' },
 	]}
 />

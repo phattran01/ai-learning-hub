@@ -1,0 +1,507 @@
+---
+title: Parallel work at scale
+description: Choose between subagents, agent view, agent teams, and dynamic workflows, and run a cross-checked workflow on a slice of your repo.
+sidebar:
+  order: 7
+---
+
+import DecisionTree from '../../../../components/diagrams/DecisionTree.astro';
+import FanOut from '../../../../components/diagrams/FanOut.astro';
+
+**Time:** about 120 minutes · **Prerequisites:** [Subagents](../subagents/), [Sessions and worktrees](../sessions-and-worktrees/)
+
+A handful of subagents is something Claude can steer turn by turn. Forty are not. This lesson covers the other ways to run many agents, how to pick one, and what each costs. Most of it is about dynamic workflows, where a script does the steering.
+
+## Objectives
+
+By the end you can:
+
+1. Choose a parallel approach by answering three questions: who coordinates, do the workers talk to each other, and do they edit the same files?
+2. Describe how agent teams coordinate and when they are worth their cost.
+3. Start, watch, save, and rerun a dynamic workflow, and read its script.
+
+## Which approach?
+
+Two of the three questions are in the tree. The third, whether workers need to talk, is inside the first one: if they do, you want a team. Pick an example task to walk its path.
+
+<DecisionTree
+	title="Which parallel approach?"
+	root="who"
+	followUp="files"
+	nodes={[
+		{ id: 'who', question: 'Who coordinates?', options: [
+			{ label: 'Claude, inside one conversation', to: 'subagents' },
+			{ label: 'Me: I dispatch and check back', to: 'view' },
+			{ label: 'Claude supervises peers who must talk', to: 'teams' },
+			{ label: 'A script, for dozens to hundreds of agents or cross-checked results', to: 'workflow' },
+		] },
+		{ id: 'subagents', leaf: 'Subagents', note: 'Workers report back to one conversation', tone: 'blue' },
+		{ id: 'view', leaf: 'Agent view', badge: 'research preview', note: 'claude agents', tone: 'purple' },
+		{ id: 'teams', leaf: 'Agent teams', badge: 'experimental', note: 'Off by default. A lead plus teammates who message each other', tone: 'amber' },
+		{ id: 'workflow', leaf: 'Dynamic workflow', note: 'Intermediate results stay in script variables', tone: 'green' },
+		{ id: 'files', question: 'Do they edit the same files?', options: [
+			{ label: 'Yes', to: 'worktrees' },
+			{ label: 'No', to: 'asis' },
+		] },
+		{ id: 'worktrees', leaf: 'Add worktrees', note: 'For agent teams, give each teammate its own files instead', tone: 'accent' },
+		{ id: 'asis', leaf: 'Nothing to add', tone: 'neutral' },
+	]}
+	walkthroughs={[
+		{ label: 'Survey 40 models', path: ['who', 'subagents', 'files', 'asis'], detail: 'Read-only work that one conversation delegates and collects.' },
+		{ label: 'Audit 300 models with verification', path: ['who', 'workflow', 'files', 'asis'], detail: 'Too many agents to steer turn by turn, and a second agent checks every finding.' },
+		{ label: 'Incident with three hypotheses', path: ['who', 'teams', 'files', 'asis'], detail: 'Teammates message each other to disprove theories. They read logs and edit nothing.' },
+		{ label: 'Two rewrites of one DAG', path: ['who', 'subagents', 'files', 'worktrees'], detail: 'Two subagents rewrite the same DAG file in different ways, so each works in its own worktree.' },
+	]}
+	notes={[
+		{ atStep: 4, text: 'Agent teams do not isolate teammates. If they edit, split the files between them.', tone: 'warn' },
+	]}
+/>
+
+## Inside a workflow
+
+Now the last leaf, close up: a workflow that audits 40 mart models for a tested key, then has a second agent challenge every claim. Watch the concurrency counter and the queue behind it.
+
+<FanOut
+	variant="pipeline"
+	title="Audit 40 mart models, then challenge every claim"
+	items={{ count: 40, label: 'mart models', one: 'model' }}
+	limits={{ concurrency: 16 }}
+	script={{ label: 'Workflow script', note: 'holds the loop, the queue, and every intermediate result' }}
+	conversation={{ note: 'Free for other work while the script runs.', start: 6, resultLabel: 'only the final table' }}
+	phases={[
+		{ id: 'discover', label: 'Discover', note: '1 agent lists the models', badges: ['agent()'], agents: 1, holds: 'found', tone: 'blue' },
+		{ id: 'audit', label: 'Audit', note: '1 agent per model: is the key tested?', badges: ['pipeline()'], agents: 'perItem', drop: { label: 'tests present', count: 31 } },
+		{ id: 'verify', label: 'Verify', note: '1 agent per claim tries to disprove it', badges: ['pipeline()'], agents: 'perItem', tone: 'amber', drop: { label: 'rejected', items: [
+			{ label: 'dim_date', reason: 'test in another file' },
+			{ label: 'fct_refunds', reason: 'unique key combination' },
+			{ label: 'dim_currency', reason: 'tested under its alias' },
+		] } },
+		{ id: 'synthesize', label: 'Synthesize', note: '1 agent writes one table', badges: ['agent()'], agents: 1, holds: 'confirmed', tone: 'green' },
+	]}
+	result={{
+		label: 'Final table: 6 models',
+		columns: ['model', 'missing', 'verified'],
+		rows: [
+			['fct_orders', 'unique', 'yes'],
+			['dim_users', 'not_null', 'yes'],
+			['… 4 more', '', ''],
+		],
+	}}
+	notes={[
+		{ atStep: 1, text: 'The script, not the conversation, holds the loop.' },
+		{ atStep: 3, text: '16 agents run; the other 24 models wait for a free slot.', tone: 'warn' },
+		{ atStep: 4, text: 'The cap is for the whole run, so Audit and Verify share the 16 slots.' },
+		{ atStep: 6, text: 'Rejected claims never reach the table, or your context.' },
+		{ atStep: 7, text: 'Your context gets only the final table.' },
+	]}
+	steps={[
+		{ label: 'Ask', detail: 'You ask for a workflow. Claude writes a script, you approve it, and the runtime starts it in the background.', signal: 'start' },
+		{ label: 'Discover', detail: 'One agent lists the mart models and returns them as structured output', flow: { discover: { running: 1, waiting: 40 } } },
+		{ label: 'Audit', detail: 'One auditor per model, as many at once as the cap allows', flow: { audit: { running: 16, waiting: 24 } } },
+		{ label: 'Keep the slots full', detail: 'A finished model frees a slot. Each claim goes straight to Verify without waiting for the rest of the audit.', flow: { audit: { running: 12, waiting: 8, dropped: 15 }, verify: { running: 4, waiting: 1 } } },
+		{ label: 'Drain the queue', detail: 'The audit is done; the last claims are being challenged', flow: { audit: { dropped: 31 }, verify: { running: 7, dropped: 2 } } },
+		{ label: 'Reject and synthesize', detail: 'Claims that did not survive the challenge drop out; one agent reads the rest', flow: { verify: { dropped: 3 }, synthesize: { running: 1, waiting: 6 } } },
+		{ label: 'Return the result', detail: 'The run ends and the table lands in the conversation', flow: { synthesize: { waiting: 6 } }, signal: 'result', context: 8 },
+	]}
+/>
+
+Notice three things:
+
+- The script holds the loop. Your conversation gets one table, not 49 reports.
+- 40 models can mean 51 agents: 1 to discover, 40 to audit, 9 to verify, 1 to synthesize. Verification is not free.
+- A claim is checked by an agent that did not make it. That is the part a longer prompt cannot give you.
+
+## Concepts
+
+### Five approaches
+
+| Approach | What it is | Status | Use it when |
+| --- | --- | --- | --- |
+| [Subagents](../subagents/) | Workers inside one session that return a summary | Standard | A side task would flood your conversation |
+| **Agent view** | One screen (`claude agents`) to dispatch and monitor background sessions | Research preview | You have independent tasks to hand off and check on later |
+| **Agent teams** | A lead and teammates with messaging and a shared task list | Experimental, off by default | Claude should split a job, assign it, and keep the workers in sync |
+| **Projects** | One ongoing conversation at claude.ai/code or in the desktop app that starts parallel threads | Public beta on Pro, Max, Ultra, Team, and Enterprise; rolling out gradually on Pro, Max, and Ultra | Work runs for days or weeks, and should continue when your machine is off |
+| **Dynamic workflows** | A script that runs many subagents and cross-checks results | All paid plans and API access; on Pro, off until you turn it on | A job outgrows a few subagents, or findings need verifying |
+
+In all five, the workers are Claude sessions, and every worker uses tokens.
+
+Three helpers go with them without being a way to run agents themselves:
+
+- **[Worktrees](../sessions-and-worktrees/)** give each session its own checkout.
+- **Cross-session messaging** lets Claude message your other sessions, so separate sessions can pass findings along.
+- **`/batch <instruction>`** is a bundled skill. It splits one large change into 5 to 30 units, shows you a plan, and after you approve it starts one background subagent per unit in its own worktree. Each one implements, runs tests, and opens a PR or reports what happened.
+
+### The three questions
+
+**1. Who holds the plan?** This is the real difference:
+
+| | Subagents | Agent teams | Workflow |
+| --- | --- | --- | --- |
+| Decides what runs next | Claude, turn by turn | The lead, turn by turn | The script |
+| Intermediate results live in | Claude's context window | A shared task list | Script variables |
+| What you can repeat | The worker definition | The team definition | The orchestration itself |
+| Scale | A few tasks per turn | A handful of long-running peers | Dozens to hundreds of agents per run |
+
+**2. Do the workers need to talk?** Subagents report to the conversation that started them. Agent view sessions report only to you, though Claude can pass findings between them with cross-session messaging. Teammates message each other directly.
+
+**3. Do they edit the same files?** Isolate them:
+
+| Approach | File isolation |
+| --- | --- |
+| Subagents | Off by default. Ask for worktrees, or set `isolation: worktree` in the definition |
+| Agent view | A session you dispatch in a git repository moves into its own worktree before it edits. A session you already had open and sent to the background does not |
+| Agent teams | None. Two teammates editing one file overwrite each other, so give each one a different set of files |
+| Workflows | Ask for it ("work on each file in its own isolated copy") |
+
+### Agent view in short
+
+Run `claude agents` in your shell. Type a prompt and press Enter, and a background session starts as a row. `Space` peeks at the selected row and lets you reply, `Enter` attaches, and `←` on an empty prompt detaches. `/bg` inside an open session moves it there.
+
+Sessions run on your machine. They survive closing the terminal and sleep, but not a shutdown. Ten of them use your quota about ten times as fast as one.
+
+### Agent teams
+
+Teams are off by default. Turn them on with an environment variable, in your shell or in the `env` block of a settings file:
+
+```json
+{
+  "env": { "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1" }
+}
+```
+
+**The side effect.** While teams are on, a subagent that Claude *names* in an interactive session launches as a teammate, and Claude may name subagents on its own. So a team can form during ordinary delegation, without a confirmation. A fork, or a call that itself passes `isolation`, still launches as a subagent. Set the variable to `0` in your settings to go back; you don't need a new session.
+
+**What a teammate is.** A full, separate Claude session with its own context window. It loads CLAUDE.md, MCP servers, and skills, plus the spawn prompt. It does not get the lead's conversation, so put paths, decisions, and the expected output in that prompt. It starts in the lead's permission mode (Manual, if the lead is in `dontAsk`), and its permission prompts appear in the lead's session.
+
+**How they coordinate.**
+
+| Mechanism | What it does |
+| --- | --- |
+| Messages | Any teammate can message any other by name. Delivery is automatic. |
+| Shared task list | Tasks are pending, in progress, or completed. A task can depend on others and is blocked until they finish. The lead assigns, or teammates claim. |
+| Idle notice | A teammate that finishes tells the lead and includes its final answer. |
+| You | Select a teammate in the agent panel with the arrow keys, press Enter, and type to it directly. `x` stops the selected one. |
+
+One thing to check first: the shared task list needs the Task tools, and Claude Code provides those by default only on older models. On newer models, teammates coordinate through messages, unless you start Claude Code with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`.
+
+**Quality gates.** Three [hook](../hooks/) events let a script say no with exit code 2:
+
+| Event | Exit code 2 means |
+| --- | --- |
+| `TeammateIdle` | Keep working; the message goes back as feedback |
+| `TaskCreated` | The task is not created |
+| `TaskCompleted` | The task stays open |
+
+`TaskCreated` runs when the `TaskCreate` tool is called, so it does not fire in a session without the Task tools.
+
+**Limits.** One team per session, with a fixed lead. Teammates cannot start teammates. `/resume` and `/rewind` do not bring back in-process teammates. A team needs an interactive session, so `claude -p` never starts one. Split panes need tmux or iTerm2; the default in-process display works in any terminal.
+
+**Cost.** There is no hard limit on teammates, but token use grows with each one, for as long as it is running. Start with 3 to 5, use Sonnet for teammates, and shut them down when they are done. The [cost docs](https://code.claude.com/docs/en/costs) put a team whose teammates run in plan mode at about 7 times the tokens of a standard session (checked on 2026-11-30). A team pays off when discussion adds value: reviews from different angles, or competing hypotheses. For sequential work or edits to the same file, use one session or subagents.
+
+### Dynamic workflows
+
+A workflow is a JavaScript script that Claude writes for your task. A runtime runs it in the background, separate from your conversation, while you keep working.
+
+| In the script | What it does |
+| --- | --- |
+| `agent(prompt, options)` | Runs one subagent. With a `schema`, it returns JSON in that shape. Resolves to `null` if you stop it or it hits an API error it can't recover from. |
+| `pipeline(items, …)` | Runs each item of a list through one or more stages |
+| `parallel(tasks)` | Runs a set of tasks at the same time and waits for all of them |
+| `phase(title)` | Groups the agents that follow in the progress view |
+| `log(text)` | Shows a message above the phases |
+| `args` | The input you passed to a saved workflow |
+
+**Why `pipeline()` matters.** Each item moves through its stages on its own. Model 3 can be in Verify while model 30 is still in Audit, so slots don't sit idle waiting for the slowest audit. The web docs don't spell this out. It is in the script-writing reference that comes with Claude Code, which you can load with `/workflow-authoring`.
+
+**Why a script at all.** Two reasons. Intermediate results stay in variables, so a large fan-out does not fill your context. And a quality pattern, such as having independent agents try to disprove each finding, becomes something you can rerun.
+
+### Start one
+
+| How | Scope |
+| --- | --- |
+| Include the keyword `ultracode` in a prompt, or ask "use a workflow to…" | That task |
+| `/effort ultracode` | The session: Claude plans a workflow for each substantive task. `/effort ultracode off` ends it. |
+| `/deep-research <question>` | The bundled workflow: searches, cross-checks sources, and returns a cited report |
+| `/<name>` | A workflow you saved |
+
+- **Plans**: all paid plans, the API, and the major cloud providers (Bedrock, Google Cloud's Agent Platform, Microsoft Foundry). On Pro, turn on Dynamic workflows in `/config` first.
+- **The keyword works only in a prompt you type.** It starts nothing in `claude -p` or a [scheduled prompt](../loops-and-scheduling/). `Alt+W` dismisses a highlighted one.
+- **`/effort ultracode` is not an effort level.** Your [level](../../foundations/models-and-effort/) stays as it was, though `claude --effort ultracode` at launch also sets `xhigh`. It also drops the size checks: no large-run warning, no concurrent-subagent limit for subagents Claude starts with the Agent tool, and no first-launch prompt in auto mode. It uses more tokens on every task.
+- **Approval**: in Manual and accept-edits modes, Claude Code shows the planned phases before every run. **View raw script** lets you read the script first. Auto mode asks on the first launch only. Bypass mode starts at once.
+- **The agents' tool calls** follow your permission rules, so a long run can stop to ask. Allow the tools it needs beforehand. In [headless runs](../headless-and-ci/) there is no approval prompt. Your permission rules decide, so add `Workflow`, or `Workflow(<name>)` for one saved workflow, to your allow rules.
+
+### Watch, save, and rerun
+
+`/workflows` lists running and finished runs. If there is only one, it opens that run.
+
+| Key | Action |
+| --- | --- |
+| `↑` / `↓` | Select a phase or agent |
+| `Enter` or `→` | Open a phase, then an agent's prompt, tool calls, and result |
+| `Esc` or `←` | Back one level |
+| `j` / `k` | Scroll a long agent detail |
+| `f` | Filter the agents in a phase by status |
+| `p` | Pause or resume the run |
+| `x` | Stop the selected agent, or the whole run when focus is on the run |
+| `r` | Restart the selected running agent |
+| `s` | Save the run's script as a command |
+
+In the save dialog, `Tab` switches between two places. If both hold the same name, the project's runs.
+
+| Location | Who gets it |
+| --- | --- |
+| `.claude/workflows/` | Everyone who clones the repo |
+| `~/.claude/workflows/` | You, in every project |
+
+Run a saved workflow as `/<name>` and say what to run it on: "Run /audit-mart-keys on models/marts/finance". Claude passes that as `args`. After you edit a saved script, run `/reload-skills` to use the new version in the same session.
+
+**Resume.** Within a session, a paused run continues with `p`. For a stopped run, ask Claude to relaunch it. Finished agents return their saved results, up to the first agent that failed or whose prompt changed; everything the script starts after that runs again. Stopping one agent with `x` counts as a failure. If you exit, use `claude --resume` to reopen the same session, then ask for a relaunch. A new session has nothing to resume and starts over.
+
+### Limits and cost controls
+
+| Limit | Value (checked on 2026-11-30, [workflows docs](https://code.claude.com/docs/en/workflows)) |
+| --- | --- |
+| Concurrent agents per run | 16 by default, fewer when Claude Code has fewer CPUs. `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS` takes 1 to 256. |
+| Agents per run | 1,000 |
+| Items in one `pipeline()` or `parallel()` call | 4,096; a longer list is an error, not a silent cut |
+| `Large workflow` warning | Above 25 scheduled agents, or 1.5 million projected tokens. Advisory only. |
+| Size guideline | `small` under 5 agents, `medium` under 10, `large` under 50, or `unrestricted` |
+
+The size guideline tells Claude how many agents to aim for. It is advice, not a cap, and a prompt that calls for a different scale wins. The default is `medium` (`small` on Pro), so the 51-agent audit above needs you to ask for one agent per model. Change it in `/config`, or with `workflowSizeGuideline` in a settings file. If you choose a size, its number also replaces 25 as the warning threshold.
+
+What a script cannot do:
+
+- Read files or run commands itself. Only its agents can.
+- Load modules.
+- Call `Date.now()`, `Math.random()`, or `new Date()` without an argument. They throw, so that a relaunch makes the same calls. Pass a timestamp in `args`.
+- Ask you something mid-run. A run pauses on its own only for an agent's permission prompt or a usage limit. If you need to sign off between stages, make each stage its own workflow.
+
+Three ways to spend less: run one directory first, ask for a smaller model in the simple stages (agents use your session's model when nothing else picks one, so check `/model`), and watch the token counts in `/workflows`. Stopping a run usually keeps the finished work.
+
+## Your stack
+
+### Workflow: are the keys tested?
+
+This is the audit in the diagram. The prompt names the scale, the check, and the verification:
+
+```text
+use a workflow to check every mart model under models/marts/ for a primary key
+with both unique and not_null tests. Use one agent per model, and Haiku for the
+agent that lists the files. Adversarially verify each finding: a second agent
+must try to find the test elsewhere before we report it missing. Return one
+table, and edit nothing.
+```
+
+A script Claude writes for it could look like this (shortened; yours will differ):
+
+```js
+export const meta = {
+  name: 'audit-mart-keys',
+  description: 'Find mart models whose key lacks unique or not_null tests',
+}
+
+const FILES = { type: 'object', required: ['files'],
+  properties: { files: { type: 'array', items: { type: 'string' } } } }
+const FINDING = { type: 'object', required: ['missing'],
+  properties: { key: { type: 'string' }, missing: { type: 'array', items: { type: 'string' } } } }
+const VERDICT = { type: 'object', required: ['confirmed'],
+  properties: { confirmed: { type: 'boolean' }, reason: { type: 'string' } } }
+
+phase('Discover')
+const found = await agent('List every .sql model under models/marts/.',
+  { schema: FILES, model: 'haiku' })
+
+const findings = await pipeline(
+  found.files,
+  // stage 1: one auditor per model
+  file => agent(`Audit ${file}: which of unique and not_null are missing on its primary key?`,
+    { label: file, phase: 'Audit', schema: FINDING }),
+  // stage 2: a different agent challenges each claim
+  async (finding, file) => {
+    if (!finding || finding.missing.length === 0) return null
+    const verdict = await agent(
+      `Try to disprove: ${file} lacks ${finding.missing.join(', ')} tests on its key. Search all .yml files.`,
+      { label: `verify ${file}`, phase: 'Verify', schema: VERDICT })
+    return verdict?.confirmed ? { file, ...finding } : null
+  },
+)
+
+phase('Synthesize')
+return await agent(`Write one Markdown table from: ${JSON.stringify(findings.filter(Boolean))}`)
+```
+
+Read it in three passes. The **schemas** turn agent answers into data the script can branch on. The **first stage** is the work. The **second stage** is the quality pattern: a separate agent whose job is to prove the first one wrong. `.filter(Boolean)` drops the models with nothing to report, and also any agent that failed, so a real script should count those instead of losing them. The two-stage `pipeline()` and the `phase` option follow the reference that `/workflow-authoring` loads; the web docs show a one-stage version.
+
+### Agent team: late data, three hypotheses
+
+The daily load was three hours late and nobody knows why. One agent tends to find one plausible cause and stop. Three that argue are harder to fool:
+
+```text
+fct_orders loaded three hours late last night. Create an agent team of three
+teammates, Sonnet for each, to test competing hypotheses. Name them airflow,
+warehouse, and upstream.
+- airflow: scheduling and sensor timeouts (logs in ./incident/airflow/)
+- warehouse: Snowflake warehouse suspension and query queueing
+  (./incident/query_history.csv)
+- upstream: S3 delivery times for the source files (./incident/s3_listing.csv)
+Have them message each other to try to disprove each other's theories.
+Read only, edit nothing. When they agree, summarize the evidence for and
+against each theory, then shut the teammates down.
+```
+
+The prompt carries what teammates cannot know: the symptom, the file paths, and the rule not to edit. Exporting the evidence to files first keeps the team out of production systems.
+
+## Exercise
+
+**Cost note:** workflows and teams use many tokens. Part 1 is three tiny files on Sonnet with the `small` size guideline. In Part 2, choose one directory with at most four files. Part 3 is optional and runs three more sessions. Run each part once, and stop a run from `/workflows` (`x`) if it grows past about ten agents.
+
+### Part 1: run, watch, save, read (scratch sandbox)
+
+Saving a workflow writes a file, so do this in a sandbox. On Pro, turn on Dynamic workflows in `/config` first. That is a user setting, so turn it off afterwards if you don't want it. In Git Bash:
+
+```bash
+mkdir -p ~/workflow-sandbox/{handlers,lib,.claude}
+cd ~/workflow-sandbox && git init -b main
+echo '{ "workflowSizeGuideline": "small" }' > .claude/settings.json
+
+cat > lib/common.py <<'PY'
+import functools, json, logging
+log = logging.getLogger()
+
+def handled(fn):
+    @functools.wraps(fn)
+    def wrapper(event, context):
+        try:
+            result = fn(event, context)
+            log.info(json.dumps({"handler": fn.__module__, "ok": True}))
+            return result
+        except Exception as exc:
+            log.error(json.dumps({"handler": fn.__module__, "error": str(exc)}))
+            return {"statusCode": 500}
+    return wrapper
+PY
+
+cat > handlers/ingest.py <<'PY'
+import boto3
+s3 = boto3.client("s3")
+
+def handler(event, context):
+    key = event["Records"][0]["s3"]["object"]["key"]
+    print("got " + key)
+    s3.copy_object(Bucket="curated", Key=key, CopySource="raw/" + key)
+    return {"statusCode": 200}
+PY
+
+cat > handlers/report.py <<'PY'
+from lib.common import handled
+
+@handled
+def handler(event, context):
+    rows = event["rows"]
+    return {"statusCode": 200, "total": sum(r["amount"] for r in rows)}
+PY
+
+cat > handlers/notify.py <<'PY'
+import json, logging
+log = logging.getLogger()
+
+def handler(event, context):
+    log.info(json.dumps({"step": "notify", "job": event.get("job")}))
+    return {"statusCode": 200, "body": json.dumps(event["detail"])}
+PY
+git add . && git commit -m "base"
+```
+
+`report.py` is the trap. On its own it seems to have no logging and no error handling, but the decorator in `lib/` provides both. A good verifier should reject that claim, if an auditor makes it.
+
+1. Start `claude --model sonnet --permission-mode default` and accept the trust dialog. Then type:
+
+   ```text
+   ultracode: audit every Lambda handler under handlers/ for missing structured logging and unhandled exceptions, one agent per file, adversarially verify each finding before reporting. Edit nothing. Return one table.
+   ```
+
+2. In the approval prompt, choose **View raw script** and skim it, then approve the run. Asking for one agent per file can push the run past the `small` guideline, because the guideline is only advice.
+3. Type `/workflows`. Open one auditor and one verifier with `Enter`, and compare their prompts. Who was told to disprove what?
+4. When the run ends, check the table. Expect `ingest.py` (no structured logging, unhandled exceptions) and `notify.py` (an unhandled `event["detail"]`), but not `report.py`. If `report.py` is there, read the verifier's result to see what it missed.
+5. In `/workflows`, select the run, press `s`, choose `.claude/workflows/`, and press Enter. Open the file and find the `meta` block, the `agent()` calls, `pipeline()` or `parallel()`, and the verification step.
+6. Does the script read `args`? If not, ask Claude to change the saved script so it accepts a list of files. Then run `/reload-skills`, and rerun it on less: "Run /your-workflow-name on handlers/ingest.py only".
+
+### Part 2: audit a slice of your own repo (read-only)
+
+Pick one directory with at most four handlers. In Git Bash, from **your infrastructure repo**:
+
+```bash
+claude --model sonnet --permission-mode default --settings '{"workflowSizeGuideline":"small","permissions":{"deny":["Edit","Write","NotebookEdit"]}}'
+```
+
+The deny rules apply to the workflow's agents too, for this session only. The shell is still available, so decline any command that would change something.
+
+1. Ask the same question as in Part 1, with your directory in place of `handlers/`. Add: "look outside the directory only to verify a finding".
+2. Watch the token counts in `/workflows`. Don't save this run; saving to the project would add a file to your repo.
+3. Pick one confirmed finding and, if there is one, a rejected claim. Check both yourself. Verified by a second agent is not yet verified by you.
+
+### Part 3 (optional): a three-teammate review
+
+Only if you accept the cost. In `~/workflow-sandbox`, turn teams on for one session:
+
+```bash
+CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 CLAUDE_CODE_ENABLE_TODO_TOOLS=1 claude --model sonnet --permission-mode default
+```
+
+```text
+Create an agent team of three teammates to review the code in handlers/ and
+lib/: one on security, one on performance, one on missing tests. Use Sonnet
+for each. Have them challenge each other's top finding. Read only, edit
+nothing. Summarize, then shut the teammates down.
+```
+
+Select a teammate in the panel and press Enter to read its transcript. `Ctrl+T` toggles the task list. In your own work, a prompt like this can review a pull request. Exit when you are done (the variables were set for that command only), and delete `~/workflow-sandbox`.
+
+## Self-check
+
+<details>
+<summary>1. Where do a workflow's intermediate results live, and why does that matter?</summary>
+
+In variables of the script, which the workflow runtime executes outside your conversation. Claude's context holds only the final answer, so a large fan-out does not flood your session.
+
+</details>
+
+<details>
+<summary>2. What changes when you set <code>CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1</code>, even if you never ask for a team?</summary>
+
+In an interactive session, a subagent that Claude names launches as a teammate, and Claude may name subagents on its own. Teams can form during ordinary delegation.
+
+</details>
+
+<details>
+<summary>3. Two workers must edit files in the same repo without conflicts. What do you add?</summary>
+
+Worktree isolation, so each has its own checkout. For agent teams, which do not isolate teammates, split the files so each teammate owns a different set.
+
+</details>
+
+<details>
+<summary>4. You ask for a workflow over 300 models, but the script Claude writes has only eight agents. Why, and what do you do?</summary>
+
+The default size guideline is `medium`, which asks Claude to aim for fewer than 10 agents. It is advice, so ask for one agent per model in the prompt, or raise the guideline. First run one directory to see what it costs.
+
+</details>
+
+[Loops and scheduling](../loops-and-scheduling/) comes next: running Claude again over time, instead of many at once.
+
+## Sources
+
+- [Run agents in parallel](https://code.claude.com/docs/en/agents) (Claude Code docs): the five approaches, their status, the helpers, and the three questions.
+- [Dynamic workflows](https://code.claude.com/docs/en/workflows) (Claude Code docs): starting, watching, saving, the script, limits, resume, cost, and the size guideline.
+- [Agent teams](https://code.claude.com/docs/en/agent-teams) (Claude Code docs): enabling, the side effect, coordination, hooks, and limitations.
+- [Agent view](https://code.claude.com/docs/en/agent-view) (Claude Code docs): dispatching, keys, file isolation, and quota.
+- [Worktrees](https://code.claude.com/docs/en/worktrees) and [Create custom subagents](https://code.claude.com/docs/en/sub-agents) (Claude Code docs): isolation, and named subagents as teammates.
+- [Projects](https://code.claude.com/docs/en/claude-projects) and [Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging) (Claude Code docs): threads that run in the cloud, and messages between sessions.
+- [Commands](https://code.claude.com/docs/en/commands) (Claude Code docs): `/batch`, `/workflows`, `/workflow-authoring`, `/deep-research`, `/reload-skills`.
+- [Model configuration](https://code.claude.com/docs/en/model-config) (Claude Code docs): ultracode and effort levels.
+- [Settings reference](https://code.claude.com/docs/en/settings-reference) and [Environment variables](https://code.claude.com/docs/en/env-vars) (Claude Code docs): `workflowSizeGuideline`, `enableWorkflows`, and the concurrency limit per run.
+- [Tools reference](https://code.claude.com/docs/en/tools-reference) (Claude Code docs): which models get the Task tools, and the opt-in.
+- [Hooks reference](https://code.claude.com/docs/en/hooks) (Claude Code docs): `TeammateIdle`, `TaskCreated`, `TaskCompleted`.
+- [Manage costs](https://code.claude.com/docs/en/costs) (Claude Code docs): agent team token costs.
+- [Permissions](https://code.claude.com/docs/en/permissions) (Claude Code docs): deny rules.
+- `/workflow-authoring`, the script-writing reference bundled with Claude Code: `pipeline()` stages run per item, and the `phase` option.

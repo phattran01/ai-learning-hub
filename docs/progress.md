@@ -17,3 +17,6 @@ Status values: `not started`, `in progress`, `done`.
 | L1.4 hooks | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M2) |
 | L1.5 subagents | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M2) |
 | L1.6 sessions-and-worktrees | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M2) |
+| L1.7 parallel-agents | 1 Claude Code workflows | not started | | | Built 2026-11-30 (M3) |
+| L1.8 loops-and-scheduling | 1 Claude Code workflows | not started | | | Built 2026-11-30 (M3) |
+| L1.9 headless-and-ci | 1 Claude Code workflows | not started | | | Built 2026-11-30 (M3) |

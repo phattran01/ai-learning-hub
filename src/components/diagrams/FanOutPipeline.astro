@@ -1,0 +1,846 @@
+---
+/**
+ * FanOutPipeline: the pipeline variant of FanOut (rendered by FanOut.astro; not
+ * imported in MDX). A script fans items out to agents phase by phase, from left
+ * to right. It shows the concurrency cap and the queue behind it, items that drop
+ * out between phases (struck through when they are named), and a conversation
+ * that gets only the final result.
+ *
+ * Phases come in two kinds:
+ *   agents: 'perItem'  one agent per item; each running agent holds one item, and
+ *                      the rest of the phase's items wait in its queue
+ *   agents: 3          a fixed number of agents; items held here are a list the
+ *                      agents produce (first phase) or read (last phase)
+ *
+ * Each step's `flow` is the whole picture at the END of that step: for every
+ * phase, how many agents run, how many items wait, and how many have dropped out
+ * after it so far. Phases left out of `flow` are empty, but their `dropped` count
+ * carries forward; a step without `flow` keeps the previous picture. Items not
+ * placed anywhere are not discovered yet. The component chooses which dots move.
+ *
+ * Rendering throws on an unknown or repeated phase id, more items than
+ * `items.count`, more drops than a phase declares, items that would move backwards
+ * or vanish, more running agents than `limits.concurrency`, a drop on the last
+ * phase, and a note out of range.
+ *
+ * Four phases fit the content column; more keep their text size and scroll inside
+ * the figure. Clicking a phase jumps to the first step in which it runs.
+ *
+ * Usage in MDX:
+ *   <FanOut
+ *     variant="pipeline"
+ *     title="Audit 12 models, then challenge every finding"
+ *     items={{ count: 12, label: 'mart models', one: 'model' }}
+ *     limits={{ concurrency: 4 }}
+ *     phases={[
+ *       { id: 'discover', label: 'Discover', agents: 1, holds: 'found' },
+ *       { id: 'audit', label: 'Audit', agents: 'perItem', drop: { label: 'no finding', count: 9 } },
+ *       { id: 'verify', label: 'Verify', agents: 'perItem', drop: { label: 'rejected', items: [{ label: 'dim_date', reason: 'tested elsewhere' }] } },
+ *       { id: 'report', label: 'Synthesize', agents: 1, holds: 'confirmed', tone: 'green' },
+ *     ]}
+ *     result={{ label: 'Final table', columns: ['model', 'missing'], rows: [['fct_orders', 'unique']] }}
+ *     steps={[
+ *       { label: 'Ask', detail: '...', signal: 'start', context: 6 },
+ *       { label: 'Discover', detail: '...', flow: { discover: { running: 1, waiting: 12 } } },
+ *       { label: 'Audit', detail: '...', flow: { audit: { running: 4, waiting: 8 } } },
+ *       { label: 'Verify', detail: '...', flow: { audit: { dropped: 9 }, verify: { running: 3 } } },
+ *       { label: 'Synthesize', detail: '...', flow: { verify: { dropped: 1 }, report: { running: 1, waiting: 2 } } },
+ *       { label: 'Done', detail: '...', flow: { report: { waiting: 2 } }, signal: 'result', context: 8 },
+ *     ]}
+ *   />
+ *
+ * Planned, not built yet (L4.8): `cost` bars per agent and `scenarioToggles`.
+ * Both can be added to Phase and Props without changing the props below.
+ */
+import DiagramControls from './DiagramControls.astro';
+import { sentence, textWidth, wrapText, type Tone } from './layout';
+
+interface Drop {
+	/** Tray caption, e.g. "rejected" (about 14 characters); the count is added. */
+	label: string;
+	/** How many items leave here in total. Defaults to the number of `items`. */
+	count?: number;
+	/**
+	 * Names what drops out: each becomes a struck-through chip (about 20 characters)
+	 * with an optional reason under it (about 24 characters). Without names the
+	 * items are plain dots in the tray.
+	 */
+	items?: { label: string; reason?: string }[];
+}
+interface Phase {
+	/** Key used in `flow`. */
+	id: string;
+	/** Column title (about 16 characters per line, 2 lines). */
+	label: string;
+	/** Smaller text under the title (about 21 characters per line, 3 lines). Defaults to the number of agents. */
+	note?: string;
+	/** Small chips under the note, e.g. ['sonnet', 'medium'] or ['pipeline()']. They wrap onto more rows. */
+	badges?: string[];
+	/** A fixed number of agents (1 to 20), or 'perItem' for one agent per item. Defaults to 1. */
+	agents?: number | 'perItem';
+	/** Word before the count of items held here. Defaults to "waiting". */
+	holds?: string;
+	/** Items that leave the pipeline after this phase (drawn below the gap to the next phase). Not on the last phase. */
+	drop?: Drop;
+	/** Colour family while busy. Defaults to accent. */
+	tone?: Tone;
+}
+interface Flow {
+	/** Agents running at the end of the step; in a 'perItem' phase each holds one item. Defaults to 0. */
+	running?: number;
+	/** Items held here and not in an agent's hands (the queue, or a fixed phase's list). Defaults to 0. */
+	waiting?: number;
+	/** Items that have dropped out after this phase so far. Carries forward when omitted. */
+	dropped?: number;
+}
+interface Step {
+	label: string;
+	/** Text for the details list; the counts are added after it. */
+	detail: string;
+	/** By phase id: the picture at the end of this step. Omit to keep the previous one. */
+	flow?: Record<string, Flow>;
+	/** 'start': a token goes from the conversation to the script. 'result': the result card arrives in the conversation. */
+	signal?: 'start' | 'result';
+	/** Conversation meter after this step, 0 to 100. Carries forward when omitted. */
+	context?: number;
+}
+interface Note {
+	/** 1-based step number. */
+	atStep: number;
+	text: string;
+	tone?: 'info' | 'warn';
+}
+interface Props {
+	variant: 'pipeline';
+	title: string;
+	/** Two or more, drawn left to right. */
+	phases: Phase[];
+	steps: Step[];
+	/** The work being split: 1 to 60 dots. `label` is the plural ("mart models"), `one` the singular for the details list. */
+	items?: { count: number; label: string; one?: string };
+	/** `concurrency` is the cap across all phases ("running n / N max"). Without it the counter shows only n. */
+	limits?: { concurrency?: number };
+	/** The frame around the phases. Defaults: "Workflow script", "holds the loop and the intermediate results". */
+	script?: { label?: string; note?: string };
+	/**
+	 * The box under the script. `start` is its meter before step 1 (default 0);
+	 * `startLabel` and `resultLabel` caption the two arrows. Defaults: "Your
+	 * conversation", "context", "starts the script", "only the final result".
+	 */
+	conversation?: { label?: string; note?: string; meterLabel?: string; start?: number; startLabel?: string; resultLabel?: string };
+	/** Card that reaches the conversation with signal 'result'. The rows are sample data: up to 4 rows of up to 3 short cells. */
+	result?: { label: string; columns?: string[]; rows?: string[][] };
+	notes?: Note[];
+	/** Label the counts and meter as illustrative; a string replaces the default wording. Defaults to true. */
+	illustrative?: boolean | string;
+	stepMs?: number;
+}
+
+const {
+	title,
+	phases,
+	steps,
+	items,
+	limits = {},
+	script = {},
+	conversation = {},
+	result,
+	notes = [],
+	illustrative = true,
+	stepMs = 4000,
+} = Astro.props;
+
+const scriptLabel = script.label ?? 'Workflow script';
+const scriptNote = script.note ?? 'holds the loop and the intermediate results';
+const convLabel = conversation.label ?? 'Your conversation';
+const meterLabel = conversation.meterLabel ?? 'context';
+const startLabel = conversation.startLabel ?? 'starts the script';
+const resultLabel = conversation.resultLabel ?? 'only the final result';
+const illustrativeText = illustrative === true ? 'illustrative counts and meter values' : illustrative || '';
+const noun = items?.label ?? 'items';
+const one = items?.one ?? 'item';
+
+// ---- Checks
+const fail = (message: string): never => {
+	throw new Error(`FanOut pipeline "${title}": ${message}`);
+};
+if (phases.length < 2) fail('needs at least two phases.');
+const P = phases.length;
+const ids = phases.map((p) => p.id);
+ids.forEach((id, i) => ids.indexOf(id) !== i && fail(`phase id "${id}" is used twice.`));
+const N = items?.count ?? 0;
+if (items && (N < 1 || N > 60)) fail('items.count must be 1 to 60.');
+const perItem = phases.map((p) => p.agents === 'perItem');
+const dropTotal = phases.map((p) => (p.drop ? (p.drop.count ?? p.drop.items?.length ?? 0) : 0));
+phases.forEach((p, i) => {
+	if (p.drop && i === P - 1) fail(`the last phase "${p.id}" cannot have a drop.`);
+	if (p.drop?.items && p.drop.items.length !== dropTotal[i]) fail(`phase "${p.id}": drop.count does not match drop.items.`);
+	if (perItem[i] && !items) fail(`phase "${p.id}" runs one agent per item, but there are no items.`);
+	if (typeof p.agents === 'number' && (p.agents < 1 || p.agents > 20)) fail(`phase "${p.id}" needs 1 to 20 agents.`);
+});
+if (dropTotal.reduce((a, b) => a + b, 0) > N) fail('more items drop out than there are.');
+for (const n of notes) if (n.atStep < 1 || n.atStep > steps.length) fail(`a note is at step ${n.atStep}, but there are ${steps.length} steps.`);
+
+const agentsText = (p: number) => {
+	const a = phases[p].agents ?? 1;
+	return a === 'perItem' ? `one agent per ${one}` : `${a} agent${a === 1 ? '' : 's'}`;
+};
+const notesOf = phases.map((p, i) => p.note ?? agentsText(i));
+
+// ---- Where each item ends: fate[i] is the phase it drops out after (P when it is
+// never dropped). Survivors are spread evenly, so dropping looks mixed.
+const fate: number[] = Array(N).fill(P);
+let alive = [...Array(N).keys()];
+phases.forEach((_, p) => {
+	const n = alive.length;
+	const keep = n - dropTotal[p];
+	const kept = new Set(alive.filter((_, k) => Math.floor(((k + 1) * keep) / n) > Math.floor((k * keep) / n)));
+	alive.forEach((i) => !kept.has(i) && (fate[i] = p));
+	alive = alive.filter((i) => kept.has(i));
+});
+
+// ---- Replay the steps: a place for every item at the end of each one.
+interface Place {
+	/** Phase index, -1 while undiscovered. */
+	phase: number;
+	at: 'hidden' | 'wait' | 'run' | 'out';
+	/** Position in the queue, the agent slot, or the tray. */
+	k: number;
+}
+interface State {
+	places: Place[];
+	running: number[];
+	waiting: number[];
+	dropped: number[];
+	/** Busy agent slots per phase. */
+	busy: number[][];
+	context: number;
+	result: boolean;
+}
+const rank = (p: Place) => (p.at === 'hidden' ? -1 : p.phase * 3 + (p.at === 'wait' ? 0 : p.at === 'run' ? 1 : 2));
+const zeros = () => phases.map(() => 0);
+const initial: State = {
+	places: fate.map(() => ({ phase: -1, at: 'hidden', k: 0 })),
+	running: zeros(),
+	waiting: zeros(),
+	dropped: zeros(),
+	busy: phases.map(() => []),
+	context: conversation.start ?? 0,
+	result: false,
+};
+const states: State[] = [];
+const withFate = (test: (f: number) => boolean) => fate.flatMap((f, i) => (test(f) ? [i] : []));
+steps.forEach((s, n) => {
+	const where = `step ${n + 1} ("${s.label}")`;
+	const prev = states[n - 1] ?? initial;
+	const next: State = { ...prev, context: s.context ?? prev.context, result: prev.result || s.signal === 'result' };
+	states.push(next);
+	if (!s.flow) return;
+	for (const id of Object.keys(s.flow)) if (!ids.includes(id)) fail(`unknown phase id "${id}" in the flow of ${where}.`);
+	const flow = phases.map((p) => s.flow![p.id] ?? {});
+	next.running = flow.map((f) => f.running ?? 0);
+	next.waiting = flow.map((f) => f.waiting ?? 0);
+	next.dropped = flow.map((f, p) => f.dropped ?? prev.dropped[p]);
+	next.busy = next.running.map((r) => [...Array(r).keys()]);
+	const total = next.running.reduce((a, b) => a + b, 0);
+	if (limits.concurrency !== undefined && total > limits.concurrency) fail(`${where} runs ${total} agents, above the cap of ${limits.concurrency}.`);
+	phases.forEach((p, i) => {
+		if (next.dropped[i] > dropTotal[i]) fail(`${where}: ${next.dropped[i]} dropped after "${p.id}", but its drop declares ${dropTotal[i]}.`);
+		if (!perItem[i] && next.running[i] > ((p.agents as number | undefined) ?? 1)) fail(`${where}: "${p.id}" runs more agents than it has.`);
+		if (perItem[i] && next.running[i] > 20) fail(`${where}: "${p.id}" can draw at most 20 running agents.`);
+	});
+	const places: (Place | undefined)[] = fate.map(() => undefined);
+	// Dropped items first, then each phase from the right takes the items furthest along.
+	phases.forEach((_, p) => {
+		withFate((f) => f === p)
+			.slice(0, next.dropped[p])
+			.forEach((i, k) => (places[i] = { phase: p, at: 'out', k }));
+	});
+	for (let p = P - 1; p >= 0; p--) {
+		const inHand = perItem[p] ? next.running[p] : 0;
+		const here = withFate((f) => f >= p)
+			.filter((i) => !places[i])
+			.slice(0, inHand + next.waiting[p]);
+		if (here.length < inHand + next.waiting[p]) fail(`${where} places more items than there are (at "${phases[p].id}").`);
+		const run = here.slice(0, inHand);
+		// An item still in the same agent's hands keeps its slot.
+		const taken = new Map<number, number>();
+		for (const i of run) if (prev.places[i].phase === p && prev.places[i].at === 'run') taken.set(i, prev.places[i].k);
+		const slots = new Set(taken.values());
+		for (const i of run) {
+			let k = taken.get(i);
+			if (k === undefined) {
+				k = 0;
+				while (slots.has(k)) k++;
+				slots.add(k);
+			}
+			places[i] = { phase: p, at: 'run', k };
+		}
+		if (perItem[p]) next.busy[p] = [...slots];
+		here.slice(inHand).forEach((i, k) => (places[i] = { phase: p, at: 'wait', k }));
+	}
+	next.places = places.map((p, i): Place => {
+		const now: Place = p ?? { phase: -1, at: 'hidden', k: 0 };
+		if (rank(now) < rank(prev.places[i])) fail(`${where}: the counts make an item move backwards or vanish. Check that they add up.`);
+		return now;
+	});
+});
+const started = (p: number) => states.findIndex((s) => s.running[p] > 0 || s.waiting[p] > 0);
+const maxOf = (pick: (s: State) => number) => Math.max(0, ...states.map(pick));
+
+// ---- Layout (SVG user units)
+const pad = 4;
+const inset = 10;
+const gap = 26;
+const W = Math.max(680, 2 * (pad + inset) + P * 130 + (P - 1) * gap);
+const colW = (W - 2 * (pad + inset) - (P - 1) * gap) / P;
+const colX = (p: number) => pad + inset + p * (colW + gap);
+const colCx = (p: number) => colX(p) + colW / 2;
+const gapX = (p: number) => colX(p) + colW + gap / 2;
+const frameY = 4;
+const headH = 54;
+const colY = frameY + headH;
+
+const badgeRows = (badges: string[], maxW: number) => {
+	const out: { text: string; x: number; row: number; w: number }[] = [];
+	let x = 0;
+	let row = 0;
+	for (const text of badges) {
+		const w = Math.min(maxW, textWidth(text, 11) + 16);
+		if (x > 0 && x + w > maxW) {
+			x = 0;
+			row += 1;
+		}
+		out.push({ text, x, row, w });
+		x += w + 5;
+	}
+	return { out, rows: badges.length ? row + 1 : 0 };
+};
+const heads = phases.map((p, i) => {
+	const label = wrapText(p.label, Math.floor((colW - 16) / 7.3), 2);
+	const note = wrapText(notesOf[i], Math.floor((colW - 16) / 6), 3);
+	const badges = badgeRows(p.badges ?? [], colW - 20);
+	const noteY = 22 + label.length * 16;
+	const badgeY = noteY - 8 + note.length * 14;
+	return { label, note, badges: badges.out, noteY, badgeY, h: badgeY + badges.rows * 22 + 2 };
+});
+const headInner = Math.max(...heads.map((h) => h.h));
+// Queue: a caption and rows of dots.
+const dotGap = 9;
+const qCols = Math.max(1, Math.floor((colW - 18) / dotGap));
+const qMax = phases.map((_, p) => maxOf((s) => s.waiting[p]));
+const qRows = Math.max(0, ...qMax.map((n) => Math.ceil(n / qCols)));
+const qY = colY + headInner + 10;
+const qH = qRows ? 18 + qRows * dotGap + 6 : 0;
+// Agents: a caption and a grid of slots.
+const slot = 20;
+const pitch = 25;
+const slotCount = phases.map((p, i) => (perItem[i] ? Math.max(1, maxOf((s) => s.running[i])) : ((p.agents as number | undefined) ?? 1)));
+const gridRows = Math.max(...slotCount.map((n) => Math.ceil(n / 4)));
+const gridY = qY + qH + 16;
+const gridH = gridRows * pitch - (pitch - slot);
+const midY = gridY + gridH / 2;
+const colH = gridY + gridH + 10 - colY;
+const slotAt = (p: number, k: number): [number, number] => {
+	const n = slotCount[p];
+	const row = Math.floor(k / 4);
+	const inRow = Math.min(4, n - row * 4);
+	const rows = Math.ceil(n / 4);
+	return [colCx(p) + ((k % 4) - (inRow - 1) / 2) * pitch, midY + (row - (rows - 1) / 2) * pitch];
+};
+// Trays for what drops out, under the gaps; the items fall in to the right of the caption.
+const trayW = colW + gap - 14;
+const trayY = colY + colH + 18;
+const trayCols = Math.max(1, Math.floor((trayW - 18) / dotGap));
+const chipH = (p: number) => (phases[p].drop?.items?.some((c) => c.reason) ? 38 : 23);
+const trays = phases.map((p, i) => {
+	if (!p.drop) return undefined;
+	const h = p.drop.items ? 26 + p.drop.items.length * chipH(i) : 28 + Math.ceil(dropTotal[i] / trayCols) * dotGap;
+	return { x: gapX(i) - trayW / 2 - 25, h: h + 4, chips: p.drop.items };
+});
+const trayH = Math.max(0, ...trays.map((t) => t?.h ?? 0));
+const frameH = (trayH ? trayY + trayH : colY + colH) + 12 - frameY;
+// The conversation box, with the result card inside it.
+const convY = frameY + frameH + 40;
+const cardW = 330;
+const cardX = W - pad - 12 - cardW;
+const rows = (result?.rows ?? []).slice(0, 4);
+const cols = Math.min(3, Math.max(result?.columns?.length ?? 0, 0, ...rows.map((r) => r.length)));
+const cellW = cols ? (cardW - 24) / cols : 0;
+const cell = (t: string) => wrapText(t, Math.max(4, Math.floor(cellW / 5.9)), 1)[0] ?? '';
+const cardH = result ? 32 + (result.columns ? 18 : 0) + rows.length * 17 : 0;
+const convX = pad + 14;
+const meterW = (result ? cardX - 24 : W - pad - 14) - convX;
+const convNote = conversation.note ? wrapText(conversation.note, Math.floor(meterW / 6), 3) : [];
+const convTextH = 24 + convNote.length * 17 + 58;
+const convH = Math.max(convTextH, cardH + 24);
+const convTop = convY + (convH - convTextH) / 2;
+const meterY = convTop + convTextH - 28;
+const cardY = convY + (convH - cardH) / 2;
+const H = convY + convH + 4;
+const startX = pad + 44;
+const returnX = colX(P - 1) + colW - 36;
+const counterMax = limits.concurrency !== undefined ? ` / ${limits.concurrency} max` : '';
+const counterW = 150;
+const nameX = pad + inset + 34;
+
+// ---- Dot positions and routes
+type Point = [number, number];
+const pointOf = (pl: Place): Point => {
+	if (pl.at === 'hidden') return [colCx(0), midY];
+	if (pl.at === 'run') return slotAt(pl.phase, pl.k);
+	if (pl.at === 'wait') return [colX(pl.phase) + 13 + (pl.k % qCols) * dotGap, qY + 21 + Math.floor(pl.k / qCols) * dotGap];
+	const t = trays[pl.phase]!;
+	if (t.chips) return [t.x + 13, trayY + 35 + pl.k * chipH(pl.phase)];
+	return [t.x + 13 + (pl.k % trayCols) * dotGap, trayY + 31 + Math.floor(pl.k / trayCols) * dotGap];
+};
+/** From one place to a later one: through the agents of each phase on the way and the gaps between them. */
+const routeOf = (a: Place, b: Place): Point[] => {
+	const pts: Point[] = [pointOf(a)];
+	if (b.at !== 'hidden') {
+		const end = b.at === 'out' ? b.phase + 1 : b.phase;
+		for (let p = Math.max(0, a.phase); p < end; p++) {
+			if (a.phase === p && a.at === 'out') break;
+			if (perItem[p]) {
+				if (!(p === a.phase && a.at === 'run')) pts.push([colCx(p) + 30, gridY - 22], [colCx(p), midY]);
+				pts.push([gapX(p), midY]);
+			}
+			if (b.at === 'out' && p === b.phase) pts.push([gapX(p), midY], [gapX(p), trayY + 25]);
+		}
+		// Into an agent's hands: past the right-hand end of the caption above the grid.
+		if (b.at === 'run' && a.at !== 'run') pts.push([colCx(b.phase) + 30, gridY - 22]);
+	}
+	pts.push(pointOf(b));
+	const out = pts.map(([x, y]): Point => [+x.toFixed(1), +y.toFixed(1)]);
+	return out.filter((q, i) => i === 0 || q[0] !== out[i - 1][0] || q[1] !== out[i - 1][1]);
+};
+const look = (p: Place) =>
+	p.at === 'out' ? (phases[p.phase].drop?.items ? 'struck' : 'out') : p.at === 'wait' && p.phase === P - 1 ? 'kept' : p.at;
+/** Caption of phase p's agents at the end of step n (n is -1 before the first step). */
+const runText = (p: number, n: number) => {
+	const running = states[n]?.running[p] ?? 0;
+	if (running > 0) return `running ${running}`;
+	const first = started(p);
+	if (first < 0 || first > n) return 'not started';
+	return states.slice(n + 1).some((x) => x.running[p] > 0) ? 'idle' : 'done';
+};
+const frames = steps.map((s, n) => {
+	const prev = states[n - 1] ?? initial;
+	const now = states[n];
+	const total = (x: State) => x.running.reduce((a, b) => a + b, 0);
+	// Horizontal centre of what changes, kept in view on phones.
+	const busiest = phases.reduce((best, _, i) => (now.running[i] > 0 && now.running[i] >= now.running[best] ? i : best), 0);
+	return {
+		// [route, look before, look after] per item.
+		dots: now.places.map((b, i) => [routeOf(prev.places[i], b), look(prev.places[i]), look(b)]),
+		busy: [prev.busy, now.busy],
+		wait: [prev.waiting, now.waiting],
+		out: [prev.dropped, now.dropped],
+		total: [total(prev), total(now)],
+		runText: [n - 1, n].map((m) => phases.map((_, p) => runText(p, m))),
+		context: [prev.context, now.context],
+		result: [prev.result, now.result],
+		live: total(now) > 0 || s.signal === 'start',
+		signal: s.signal ?? '',
+		focus: s.signal === 'start' ? 0 : s.signal === 'result' ? W : colCx(busiest),
+	};
+});
+
+// ---- Text equivalent
+const named = (list: { label: string; reason?: string }[]) => list.map((c) => (c.reason ? `${c.label} (${c.reason})` : c.label)).join(', ');
+const phaseText = (p: number) => {
+	const ph = phases[p];
+	const drop = ph.drop ? ` Before the next phase, ${dropTotal[p]} drop out as “${ph.drop.label}”${ph.drop.items ? `: ${named(ph.drop.items)}` : ''}.` : '';
+	const badges = ph.badges?.length ? ` Badges: ${ph.badges.join(', ')}.` : '';
+	return `${sentence(notesOf[p])}${badges}${drop}`;
+};
+const join = (parts: string[]) => parts.map((x) => ` ${sentence(x)}`).join('');
+const stepText = (n: number) => {
+	const s = states[n];
+	const parts = phases.flatMap((p, i) => {
+		const bits = [
+			s.running[i] ? `running ${s.running[i]}` : '',
+			s.waiting[i] ? `${p.holds ?? 'waiting'} ${s.waiting[i]}` : '',
+			s.dropped[i] ? `${p.drop!.label} ${s.dropped[i]}` : '',
+		].filter(Boolean);
+		return bits.length ? [`${p.label}: ${bits.join(', ')}`] : [];
+	});
+	const struck = phases.flatMap((p, i) => {
+		const fresh = p.drop?.items?.slice((states[n - 1] ?? initial).dropped[i], s.dropped[i]) ?? [];
+		return fresh.length ? [`Struck through, ${p.drop!.label}: ${named(fresh)}.`] : [];
+	});
+	return `${join(parts)} In total, running ${frames[n].total[1]}${counterMax}.${join(struck)} ${convLabel}: ${meterLabel} ${s.context}%${illustrative ? ' (illustrative)' : ''}.`;
+};
+const resultText = result
+	? ` ${result.label}${
+			rows.length
+				? `: ${rows
+						.map((r) => r.slice(0, cols).map((c, i) => (c && i > 0 && result.columns?.[i] ? `${result.columns[i]}: ${c}` : c)).filter(Boolean).join(', '))
+						.join('; ')}`
+				: ''
+		}.`
+	: '';
+const jump = (p: number) => {
+	const n = states.findIndex((s) => s.running[p] > 0);
+	return n >= 0
+		? { role: 'button' as const, tabindex: 0, 'data-step': n, 'aria-label': `Phase ${p + 1}: ${phases[p].label}. Jump to the step where it runs` }
+		: { 'aria-hidden': 'true' as const };
+};
+---
+
+<figure
+	class="diagram fan-pipeline not-content"
+	data-step-ms={stepMs}
+	data-count={steps.length}
+	data-frames={JSON.stringify(frames)}
+	data-limit={limits.concurrency}
+	data-max={counterMax}
+	data-meter-w={meterW}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	{illustrativeText && <span class="diagram-tag">{illustrativeText}</span>}
+	<div class="fan-scroll" role="region" aria-label={`${title} (drawing)`} tabindex="0">
+		<svg
+			viewBox={`0 0 ${W.toFixed(1)} ${H.toFixed(1)}`}
+			style={`min-width: ${Math.round(W * 0.92)}px; max-width: ${Math.round(W * 1.06)}px`}
+			role="group"
+			aria-label={`${title}: ${scriptLabel} (${scriptNote}) runs ${phases.map((p) => p.label).join(', then ')}. The list below describes each phase and step.`}
+		>
+			<g aria-hidden="true">
+				<rect class="fanp-frame" x={pad} y={frameY} width={W - 2 * pad} height={frameH} rx="12" />
+				<g transform={`translate(${pad + inset + 14} ${frameY + 27})`}>
+					<g class="fanp-loop">
+						<path d="M 8.2 -5.7 A 10 10 0 1 0 10 0" />
+						<path class="fanp-loop-tip" d="M 10.5 -10.5 L 10.5 -3 L 3.5 -5 Z" />
+					</g>
+				</g>
+				<text class="fanp-title" x={nameX} y={frameY + 24}>{wrapText(scriptLabel, 48, 1)[0]}</text>
+				<text class="fanp-small" x={nameX} y={frameY + 41}>{wrapText(scriptNote, Math.floor((W - nameX - counterW - 40) / 6), 1)[0]}</text>
+				<g class="fanp-counter">
+					<rect x={W - pad - inset - counterW} y={frameY + 14} width={counterW} height="26" rx="13" />
+					<text x={W - pad - inset - counterW / 2} y={frameY + 27} text-anchor="middle" dominant-baseline="central"></text>
+				</g>
+
+				<path class="fanp-line" d={`M ${startX} ${convY} V ${frameY + frameH + 2}`} />
+				<path class="fanp-head" d={`M ${startX} ${frameY + frameH + 1} l -4.5 8 h 9 Z`} />
+				<text class="fanp-small" x={startX + 12} y={frameY + frameH + 25}>{startLabel}</text>
+				<path class="fanp-line" d={`M ${returnX} ${colY + colH} V ${convY - 2}`} />
+				<path class="fanp-head" d={`M ${returnX} ${convY - 1} l -4.5 -8 h 9 Z`} />
+				<text class="fanp-small" x={returnX - 12} y={frameY + frameH + 25} text-anchor="end">{resultLabel}</text>
+
+				{
+					phases.slice(1).map((_, p) => (
+						<g>
+							<path class="fanp-line" d={`M ${colX(p) + colW} ${midY} H ${colX(p + 1) - 2}`} />
+							<path class="fanp-head" d={`M ${colX(p + 1) - 1} ${midY} l -8 -4.5 v 9 Z`} />
+						</g>
+					))
+				}
+				{
+					trays.map(
+						(t, p) =>
+							t && (
+								<g class={`fanp-tray ${t.chips ? 'tone-red' : 'tone-neutral'}`} data-tray={p} data-label={phases[p].drop!.label}>
+									<path class="fanp-line" d={`M ${gapX(p)} ${midY} V ${trayY - 2}`} />
+									<path class="fanp-head" d={`M ${gapX(p)} ${trayY - 1} l -4.5 -8 h 9 Z`} />
+									<rect x={t.x} y={trayY} width={trayW} height={t.h} rx="8" />
+									<text class="fanp-cap" x={t.x + 9} y={trayY + 18}></text>
+									{t.chips?.map((c, k) => {
+										const x = t.x + 23;
+										const y = trayY + 35 + k * chipH(p);
+										const label = wrapText(c.label, Math.floor((trayW - 34) / 6), 1)[0] ?? '';
+										return (
+											<g class="fanp-chip">
+												<text x={x} y={y + 4}>{label}</text>
+												<line class="fanp-strike" x1={x - 3} y1={y} x2={x + label.length * 5.6 + 3} y2={y} pathLength="1" />
+												{c.reason && (
+													<text class="fanp-reason" x={x} y={y + 18}>{wrapText(c.reason, Math.floor((trayW - 28) / 5.6), 1)[0]}</text>
+												)}
+											</g>
+										);
+									})}
+								</g>
+							),
+					)
+				}
+			</g>
+			{
+				phases.map((ph, p) => (
+					<g class={`fanp-phase tone-${ph.tone ?? 'accent'}`} {...jump(p)}>
+						<rect class="fanp-box" x={colX(p)} y={colY} width={colW} height={colH} rx="9" />
+						{heads[p].label.map((line, i) => (
+							<text class="fanp-title" x={colX(p) + 10} y={colY + 22 + i * 16}>{line}</text>
+						))}
+						{heads[p].note.map((line, i) => (
+							<text class="fanp-small" x={colX(p) + 10} y={colY + heads[p].noteY + i * 14}>{line}</text>
+						))}
+						{heads[p].badges.map((b) => (
+							<g class="fanp-badge">
+								<rect x={colX(p) + 10 + b.x} y={colY + heads[p].badgeY + b.row * 22} width={b.w} height="18" rx="9" />
+								<text x={colX(p) + 10 + b.x + b.w / 2} y={colY + heads[p].badgeY + 9 + b.row * 22} text-anchor="middle" dominant-baseline="central">
+									{b.text}
+								</text>
+							</g>
+						))}
+						{qMax[p] > 0 && <text class="fanp-cap fanp-wait" data-label={ph.holds ?? 'waiting'} x={colX(p) + 10} y={qY + 10}></text>}
+						<text class="fanp-cap fanp-run" x={colX(p) + 10} y={gridY - 8}></text>
+						{[...Array(slotCount[p]).keys()].map((k) => (
+							<rect class="fanp-slot" x={slotAt(p, k)[0] - slot / 2} y={slotAt(p, k)[1] - slot / 2} width={slot} height={slot} rx="5" />
+						))}
+					</g>
+				))
+			}
+			<g class="tone-accent" aria-hidden="true">
+				<rect class="fanp-conv" x={pad} y={convY} width={W - 2 * pad} height={convH} rx="10" />
+				<text class="fanp-title" x={convX} y={convTop + 24}>{wrapText(convLabel, Math.floor(meterW / 7.3), 1)[0]}</text>
+				{
+					convNote.map((line, i) => (
+						<text class="fanp-small" x={convX} y={convTop + 42 + i * 14}>{line}</text>
+					))
+				}
+				<text class="fanp-small" x={convX} y={meterY - 6}>{meterLabel}</text>
+				<text class="fanp-small fanp-num" x={convX + meterW} y={meterY - 6} text-anchor="end"></text>
+				<rect class="fanp-track" x={convX} y={meterY} width={meterW} height="12" rx="3" />
+				<rect class="fanp-fill" x={convX} y={meterY} width="0" height="12" rx="3" />
+				{
+					result && (
+						<g>
+							<rect class="fanp-empty" x={cardX} y={cardY} width={cardW} height={cardH} rx="8" />
+							<g class="fanp-result tone-green">
+								<rect x={cardX} y={cardY} width={cardW} height={cardH} rx="8" />
+								<text class="fanp-title" x={cardX + 12} y={cardY + 21}>{wrapText(result.label, Math.floor((cardW - 24) / 7.3), 1)[0]}</text>
+								{result.columns?.slice(0, cols).map((c, i) => (
+									<text class="fanp-cell-head" x={cardX + 12 + i * cellW} y={cardY + 40}>{cell(c)}</text>
+								))}
+								{result.columns && <line class="fanp-rule" x1={cardX + 12} y1={cardY + 46} x2={cardX + cardW - 12} y2={cardY + 46} />}
+								{rows.map((r, j) =>
+									r.slice(0, cols).map((c, i) => (
+										<text x={cardX + 12 + i * cellW} y={cardY + (result.columns ? 61 : 41) + j * 17}>{cell(c)}</text>
+									)),
+								)}
+							</g>
+						</g>
+					)
+				}
+			</g>
+			<g aria-hidden="true">
+				{fate.map(() => <circle class="fanp-dot" r="3.3" opacity="0" />)}
+				<circle
+					class="fanp-token fanp-token-start"
+					r="7"
+					opacity="0"
+					data-from={`${startX} ${convY}`}
+					data-to={`${startX} ${frameY + frameH}`}
+				/>
+				<rect
+					class="fanp-token fanp-token-result"
+					x="-12"
+					y="-8"
+					width="24"
+					height="16"
+					rx="3"
+					opacity="0"
+					data-from={`${returnX} ${colY + colH}`}
+					data-to={`${returnX} ${convY}`}
+				/>
+			</g>
+		</svg>
+	</div>
+	{
+		notes.length > 0 && (
+			<div class="diagram-notes" aria-hidden="true">
+				{notes.map((n) => (
+					<p class={`diagram-note note-${n.tone ?? 'info'}`} data-note-step={n.atStep - 1}>
+						{n.text}
+					</p>
+				))}
+			</div>
+		)
+	}
+	<DiagramControls labels={steps.map((s) => s.label)} />
+	<ol class="diagram-details">
+		{
+			steps.map((s, n) => (
+				<li>
+					<strong>{sentence(s.label)}</strong> {sentence(s.detail)}
+					{s.signal === 'start' && ` ${convLabel} ${sentence(startLabel)}`}
+					{s.signal === 'result' && ` ${convLabel} gets ${sentence(resultLabel)}${resultText}`}
+					{stepText(n)}
+					{notes.filter((x) => x.atStep - 1 === n).map((x) => <span> Note: {sentence(x.text)}</span>)}
+					{n === 0 && (
+						<ul class="fanp-text">
+							<li>
+								<strong>{scriptLabel}</strong>: {sentence(scriptNote)}
+								{items && ` ${N} ${noun}.`}
+								{limits.concurrency !== undefined && ` At most ${limits.concurrency} agents run at once; the rest wait.`}
+							</li>
+							{phases.map((p, i) => (
+								<li>
+									Phase {i + 1}, <strong>{p.label}</strong>: {phaseText(i)}
+								</li>
+							))}
+							{conversation.note && (
+								<li>
+									<strong>{convLabel}</strong>: {sentence(conversation.note)}
+								</li>
+							)}
+						</ul>
+					)}
+				</li>
+			))
+		}
+	</ol>
+</figure>
+
+<script>
+	import { createStepPlayer, prefersReducedMotion } from './stepPlayer';
+
+	type Point = [number, number];
+	type Pair<T> = [T, T];
+	interface Frame {
+		dots: [Point[], string, string][];
+		busy: Pair<number[][]>;
+		wait: Pair<number[]>;
+		out: Pair<number[]>;
+		total: Pair<number>;
+		runText: Pair<string[]>;
+		context: Pair<number>;
+		result: Pair<boolean>;
+		live: boolean;
+		signal: string;
+		focus: number;
+	}
+
+	const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+	const ease = (p: number) => (p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2);
+	/** The share of a step spent moving; the rest holds the end state still. */
+	const MOVE = 0.7;
+
+	/** The point a fraction `f` of the way along a line of points. */
+	const along = (pts: Point[], f: number): Point => {
+		const lengths = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
+		let left = f * lengths.reduce((a, b) => a + b, 0);
+		for (let i = 0; i < lengths.length; i++) {
+			if (left <= lengths[i] && lengths[i] > 0) {
+				const k = left / lengths[i];
+				return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * k, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * k];
+			}
+			left -= lengths[i];
+		}
+		return pts[pts.length - 1];
+	};
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.fan-pipeline')) {
+		const frames = JSON.parse(fig.dataset.frames!) as Frame[];
+		const meterW = Number(fig.dataset.meterW);
+		const limit = Number(fig.dataset.limit) || Infinity;
+		const all = <T extends Element>(sel: string, root: Element = fig) => [...root.querySelectorAll<T>(sel)];
+		const one = <T extends Element>(sel: string) => fig.querySelector<T>(sel)!;
+		const dotEls = all<SVGCircleElement>('.fanp-dot');
+		const phaseEls = all<SVGGElement>('.fanp-phase').map((el) => ({
+			el,
+			run: el.querySelector<SVGTextElement>('.fanp-run')!,
+			wait: el.querySelector<SVGTextElement>('.fanp-wait'),
+			slots: all<SVGRectElement>('.fanp-slot', el),
+		}));
+		const trayEls = all<SVGGElement>('.fanp-tray').map((el) => ({
+			el,
+			phase: Number(el.dataset.tray),
+			caption: el.querySelector<SVGTextElement>('.fanp-cap')!,
+			chips: all<SVGGElement>('.fanp-chip', el).map((chip) => ({ chip, strike: chip.querySelector<SVGLineElement>('.fanp-strike')! })),
+		}));
+		const noteEls = all<HTMLElement>('.diagram-note');
+		const counter = one<SVGGElement>('.fanp-counter');
+		const counterText = one<SVGTextElement>('.fanp-counter text');
+		const fill = one<SVGRectElement>('.fanp-fill');
+		const num = one<SVGTextElement>('.fanp-num');
+		const resultEl = fig.querySelector<SVGGElement>('.fanp-result');
+		const tokens: Record<string, SVGElement> = { start: one('.fanp-token-start'), result: one('.fanp-token-result') };
+		const scroller = one<HTMLElement>('.fan-scroll');
+		const svg = scroller.querySelector('svg')!;
+
+		let step = 0;
+		let drawn = '';
+
+		const draw = (f: Frame, p: number) => {
+			// Items that move in this step leave one after another.
+			const movers = f.dots.filter((d) => d[0].length > 1).length;
+			let order = 0;
+			dotEls.forEach((el, i) => {
+				const [route, before, after] = f.dots[i];
+				const lag = route.length > 1 && movers > 1 ? (0.5 * order++) / (movers - 1) : 0;
+				const q = ease(clamp01((p - lag) / 0.5));
+				const [x, y] = along(route, q);
+				el.setAttribute('cx', x.toFixed(1));
+				el.setAttribute('cy', y.toFixed(1));
+				const alpha = after === 'hidden' ? 0 : before === 'hidden' ? clamp01(q * 5) : 1;
+				el.setAttribute('opacity', alpha.toFixed(2));
+				el.dataset.look = q >= 0.9 ? after : before;
+			});
+			// Counts and agents switch while the items are on their way.
+			const now = p < 0.35 ? 0 : 1;
+			phaseEls.forEach(({ el, run, wait, slots }, k) => {
+				const busy = f.busy[now][k];
+				el.classList.toggle('busy', busy.length > 0);
+				slots.forEach((s, j) => s.classList.toggle('busy', busy.includes(j)));
+				run.textContent = f.runText[now][k];
+				if (wait) wait.textContent = f.wait[now][k] > 0 ? `${wait.dataset.label} ${f.wait[now][k]}` : '';
+			});
+			trayEls.forEach(({ el, phase, caption, chips }) => {
+				const landed = f.out[p < 0.6 ? 0 : 1][phase];
+				el.classList.toggle('empty', landed === 0);
+				caption.textContent = `${el.dataset.label} ${landed}`;
+				chips.forEach(({ chip, strike }, j) => {
+					const old = j < f.out[0][phase];
+					const fresh = !old && j < f.out[1][phase];
+					// The name appears as its item lands, then the line is drawn through it.
+					chip.style.opacity = old ? '1' : fresh ? clamp01((p - 0.6) / 0.15).toFixed(2) : '0';
+					strike.style.strokeDashoffset = old ? '0' : fresh ? (1 - clamp01((p - 0.78) / 0.22)).toFixed(3) : '1';
+				});
+			});
+			counterText.textContent = `running ${f.total[now]}${fig.dataset.max}`;
+			counter.classList.toggle('full', f.total[now] >= limit);
+			fig.classList.toggle('live', f.live);
+			for (const [kind, el] of Object.entries(tokens)) {
+				const on = f.signal === kind && p < 1;
+				el.setAttribute('opacity', on ? '1' : '0');
+				if (!on) continue;
+				const [a, b] = [el.dataset.from!, el.dataset.to!].map((v) => v.split(' ').map(Number) as Point);
+				const [x, y] = along([a, b], ease(clamp01(p / 0.7)));
+				el.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+			}
+			// With a result on its way, the meter grows only once it arrives.
+			const grow = f.signal === 'result' ? clamp01((p - 0.7) / 0.3) : p;
+			const v = f.context[0] + (f.context[1] - f.context[0]) * grow;
+			fill.setAttribute('width', (clamp01(v / 100) * meterW).toFixed(1));
+			num.textContent = `${Math.round(v)}%`;
+			resultEl?.classList.toggle('shown', f.result[1] && (f.result[0] || p >= 0.7));
+		};
+
+		createStepPlayer(fig, {
+			count: Number(fig.dataset.count),
+			onStep: (i) => {
+				step = i;
+				noteEls.forEach((n) => n.classList.toggle('active', Number(n.dataset.noteStep) === i));
+				// On narrow screens the drawing scrolls; keep the part that changes in view.
+				if (scroller.scrollWidth > scroller.clientWidth) {
+					const scale = svg.clientWidth / svg.viewBox.baseVal.width;
+					scroller.scrollTo({
+						left: frames[i].focus * scale - scroller.clientWidth / 2,
+						behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+					});
+				}
+			},
+			onFrame: (t, playing) => {
+				const frac = t - Math.floor(t);
+				// A step picked by hand (paused, frac 0) shows its end state; pausing mid-step freezes the motion.
+				const still = prefersReducedMotion() || (!playing && frac === 0);
+				const p = still ? 1 : clamp01(frac / MOVE);
+				const key = `${step}|${p.toFixed(4)}`;
+				if (key === drawn) return;
+				drawn = key;
+				draw(frames[step], p);
+			},
+		});
+	}
+</script>

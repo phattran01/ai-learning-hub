@@ -2063,3 +2063,904 @@
 		transition: none;
 	}
 }
+
+/* DecisionTree */
+
+/* The drawing keeps a readable size on phones and scrolls inside the figure. */
+.tree-scroll {
+	overflow-x: auto;
+	border-radius: 0.4rem;
+}
+
+.tree-scroll:focus-visible {
+	outline: 2px solid var(--diagram-accent-high);
+	outline-offset: 2px;
+}
+
+.decision-tree .tree-scroll svg {
+	min-width: 620px;
+	max-width: 720px;
+}
+
+.decision-tree .tree-tasks {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.35rem;
+	margin-bottom: 0.6rem;
+	font-size: var(--sl-text-sm);
+	color: var(--diagram-muted);
+}
+
+.decision-tree .tree-tasks button {
+	font: inherit;
+	padding: 0.15rem 0.7rem;
+	border: 1px solid var(--diagram-line);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--diagram-muted);
+	cursor: pointer;
+}
+
+.decision-tree .tree-tasks button:hover {
+	border-color: var(--diagram-accent);
+}
+
+.decision-tree .tree-tasks button.active {
+	border-color: var(--diagram-accent);
+	background: var(--diagram-accent-low);
+	color: var(--diagram-text);
+}
+
+.decision-tree .tree-tasks button:focus-visible {
+	outline: 2px solid var(--diagram-accent-high);
+	outline-offset: 2px;
+}
+
+.decision-tree svg text {
+	fill: var(--diagram-text);
+	font-size: 12px;
+}
+
+.decision-tree [data-order] {
+	transition: opacity 0.35s;
+}
+
+.decision-tree .undrawn {
+	opacity: 0;
+}
+
+.decision-tree .tree-line {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+}
+
+.decision-tree .tree-head {
+	fill: var(--diagram-line);
+}
+
+.decision-tree .tree-lit-head {
+	fill: var(--diagram-accent-high);
+	stroke: none;
+	opacity: 0;
+}
+
+.decision-tree .tree-lit.lit .tree-lit-head {
+	opacity: 1;
+}
+
+/* The lit route draws itself over the plain line; the script moves the dash offset from 1 to 0. */
+.decision-tree .tree-lit {
+	visibility: hidden;
+	stroke-dashoffset: 1;
+}
+
+.decision-tree .tree-lit-line {
+	fill: none;
+	stroke: var(--diagram-accent-high);
+	stroke-width: 2.5;
+	stroke-dasharray: 1 1;
+}
+
+.decision-tree .tree-dot {
+	fill: var(--diagram-accent-high);
+	visibility: hidden;
+	pointer-events: none;
+}
+
+.decision-tree .tree-pill rect {
+	fill: var(--sl-color-bg-nav);
+	stroke: var(--diagram-line);
+	transition: fill 0.3s, stroke 0.3s;
+}
+
+.decision-tree .tree-pill.lit rect {
+	fill: var(--diagram-accent-low);
+	stroke: var(--diagram-accent-high);
+}
+
+.decision-tree svg .tree-caption {
+	fill: var(--diagram-muted);
+	font-style: italic;
+}
+
+.decision-tree .tree-question rect {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-accent);
+	stroke-width: 1.5;
+	transition: fill 0.3s, stroke 0.3s;
+}
+
+.decision-tree svg .tree-question text {
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.decision-tree .tree-question.lit rect {
+	fill: var(--diagram-accent-low);
+	stroke: var(--diagram-accent-high);
+	stroke-width: 2;
+}
+
+.decision-tree .tree-leaf-box {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+	transition: fill 0.3s, stroke 0.3s;
+}
+
+.decision-tree .tree-leaf-bar {
+	fill: var(--tone);
+}
+
+.decision-tree .tree-leaf.lit .tree-leaf-box {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+	stroke-width: 2;
+}
+
+.decision-tree svg .tree-leaf-title {
+	font-size: 13.5px;
+	font-weight: 600;
+}
+
+.decision-tree svg .tree-leaf-note {
+	font-size: 11.5px;
+	fill: var(--diagram-muted);
+}
+
+.decision-tree svg .tree-leaf.lit .tree-leaf-note {
+	fill: var(--diagram-text);
+}
+
+.decision-tree .tree-badge rect {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+}
+
+.decision-tree svg .tree-badge text {
+	font-size: 10.5px;
+	fill: var(--tone-high);
+}
+
+/* Off-route boxes step back while a task walks the tree (no opacity on the boxes, so lines stay hidden behind them). */
+.decision-tree.walking .tree-pill:not(.lit) text,
+.decision-tree.walking .tree-leaf:not(.lit) text {
+	fill: var(--diagram-muted);
+}
+
+.decision-tree.walking .tree-leaf:not(.lit) .tree-leaf-bar {
+	opacity: 0.4;
+}
+
+.decision-tree.walking .tree-leaf:not(.lit) .tree-badge rect {
+	fill: none;
+}
+
+.decision-tree .tree-click {
+	cursor: pointer;
+	outline: none;
+}
+
+.decision-tree .tree-click:hover > rect:first-of-type {
+	stroke: var(--diagram-accent-high);
+}
+
+.decision-tree .tree-click:focus-visible > rect:first-of-type {
+	stroke: var(--diagram-accent-high);
+	stroke-width: 3.5;
+}
+
+.decision-tree .tree-text {
+	margin-top: 0.4rem;
+}
+
+.decision-tree .tree-text p {
+	margin: 0.4rem 0 0.2rem;
+}
+
+.decision-tree .tree-text ul {
+	margin: 0.15rem 0;
+	padding-left: 1.25rem;
+}
+
+.decision-tree .tree-text li {
+	padding: 0.1rem 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.decision-tree * {
+		transition: none;
+	}
+}
+
+/* PipelineFlow */
+
+/* The drawing keeps a readable size on phones and scrolls inside the figure (its width limits are set inline). */
+.pipe-scroll {
+	overflow-x: auto;
+	border-radius: 0.4rem;
+}
+
+.pipe-scroll:focus-visible {
+	outline: 2px solid var(--diagram-accent-high);
+	outline-offset: 2px;
+}
+
+.pipeline-flow .pipe-runs {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.35rem;
+	margin-bottom: 0.6rem;
+	font-size: var(--sl-text-sm);
+	color: var(--diagram-muted);
+}
+
+.pipeline-flow .pipe-runs button {
+	font: inherit;
+	padding: 0.15rem 0.7rem;
+	border: 1px solid var(--diagram-line);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--diagram-muted);
+	cursor: pointer;
+}
+
+.pipeline-flow .pipe-runs button:hover {
+	border-color: var(--diagram-accent);
+}
+
+.pipeline-flow .pipe-runs button.on {
+	border-color: var(--diagram-accent);
+	background: var(--diagram-accent-low);
+	color: var(--diagram-text);
+}
+
+.pipeline-flow .pipe-runs button:focus-visible {
+	outline: 2px solid var(--diagram-accent-high);
+	outline-offset: 2px;
+}
+
+.pipeline-flow svg text {
+	fill: var(--diagram-text);
+	font-size: 11px;
+}
+
+.pipeline-flow .pipe-line {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+}
+
+.pipeline-flow .pipe-head {
+	fill: var(--diagram-line);
+}
+
+.pipeline-flow .pipe-seg-lit {
+	opacity: 0;
+	transition: opacity 0.3s;
+}
+
+.pipeline-flow .pipe-seg-lit.lit {
+	opacity: 1;
+}
+
+.pipeline-flow .pipe-seg-lit .pipe-line {
+	stroke: var(--diagram-accent-high);
+	stroke-width: 2.5;
+}
+
+.pipeline-flow .pipe-seg-lit .pipe-head {
+	fill: var(--diagram-accent-high);
+}
+
+.pipeline-flow svg .pipe-loop-label {
+	fill: var(--diagram-muted);
+	paint-order: stroke;
+	stroke: var(--sl-color-bg-nav);
+	stroke-width: 4px;
+}
+
+.pipeline-flow .pipe-box {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+	transition: fill 0.3s, stroke 0.3s;
+}
+
+.pipeline-flow .pipe-track {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-dasharray: 2 3;
+}
+
+.pipeline-flow .pipe-station {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+}
+
+.pipeline-flow svg .pipe-label {
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.pipeline-flow svg .pipe-note {
+	fill: var(--diagram-muted);
+}
+
+.pipeline-flow .done .pipe-box {
+	stroke: var(--tone);
+}
+
+.pipeline-flow .done .pipe-station {
+	fill: var(--tone);
+	stroke: var(--tone);
+}
+
+.pipeline-flow .lit .pipe-box {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+	stroke-width: 2.5;
+}
+
+.pipeline-flow svg .lit .pipe-note {
+	fill: var(--diagram-text);
+}
+
+.pipeline-flow.running .pipe-output:not(.lit) .pipe-label {
+	fill: var(--diagram-muted);
+}
+
+/* The fence: a dashed enclosure with its caption below. */
+.pipeline-flow .pipe-fence rect {
+	fill: none;
+	stroke: var(--tone);
+	stroke-width: 1.75;
+	stroke-dasharray: 6 4;
+	transition: stroke-width 0.3s;
+}
+
+.pipeline-flow .pipe-fence.lit rect {
+	stroke-width: 3;
+}
+
+.pipeline-flow svg .pipe-fence text {
+	fill: var(--tone-high);
+}
+
+.pipeline-flow .pipe-loop-icon path {
+	fill: none;
+	stroke: var(--diagram-muted);
+	stroke-width: 2;
+}
+
+.pipeline-flow .pipe-loop-icon .pipe-loop-tip {
+	fill: var(--diagram-muted);
+	stroke: none;
+}
+
+.pipeline-flow .lit .pipe-loop-icon path {
+	stroke: var(--diagram-text);
+}
+
+.pipeline-flow .lit .pipe-loop-icon .pipe-loop-tip {
+	fill: var(--diagram-text);
+	stroke: none;
+}
+
+.pipeline-flow .lit .pipe-loop-icon {
+	animation: pipe-spin 2s linear infinite;
+}
+
+.pipeline-flow.paused .pipe-loop-icon {
+	animation-play-state: paused;
+}
+
+@keyframes pipe-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.pipeline-flow .pipe-card {
+	visibility: hidden;
+}
+
+.pipeline-flow .pipe-card.shown {
+	visibility: visible;
+}
+
+.pipeline-flow .pipe-card rect {
+	fill: var(--sl-color-bg-nav);
+	stroke: var(--diagram-line);
+	transition: stroke 0.3s;
+}
+
+.pipeline-flow .pipe-card path {
+	stroke: var(--diagram-line);
+	stroke-dasharray: 2 3;
+}
+
+.pipeline-flow .pipe-card.lit rect {
+	stroke: var(--diagram-accent-high);
+	stroke-width: 1.75;
+}
+
+.pipeline-flow svg .pipe-card text {
+	font-size: 10.5px;
+}
+
+.pipeline-flow svg .pipe-card .pipe-card-title,
+.pipeline-flow svg .pipe-card .pipe-card-value {
+	fill: var(--diagram-muted);
+}
+
+.pipeline-flow svg .pipe-card .pipe-card-name {
+	font-family: var(--sl-font-mono);
+}
+
+.pipeline-flow svg .pipe-card.lit .pipe-card-value {
+	fill: var(--diagram-text);
+}
+
+/* Checkpoints: the bar splits open on a pass and turns red on a stop; the mark under it says which. */
+.pipeline-flow .pipe-gate-hit {
+	fill: transparent;
+}
+
+.pipeline-flow .pipe-bar {
+	fill: var(--diagram-muted);
+	stroke: var(--sl-color-bg-nav);
+	stroke-width: 1;
+	transition: transform 0.3s, fill 0.3s;
+}
+
+.pipeline-flow .pipe-mark circle {
+	fill: var(--sl-color-bg-nav);
+	stroke: var(--diagram-line);
+}
+
+.pipeline-flow .pipe-mark path {
+	fill: none;
+	stroke-width: 2;
+	stroke-linecap: round;
+	visibility: hidden;
+}
+
+.pipeline-flow .open .pipe-bar {
+	fill: var(--diagram-green);
+}
+
+.pipeline-flow .open .pipe-bar-top {
+	transform: translateY(-11px);
+}
+
+.pipeline-flow .open .pipe-bar-bottom {
+	transform: translateY(11px);
+}
+
+.pipeline-flow .open .pipe-mark circle {
+	fill: var(--diagram-green-low);
+	stroke: var(--diagram-green);
+}
+
+.pipeline-flow .open .pipe-mark-pass {
+	visibility: visible;
+	stroke: var(--diagram-green-high);
+}
+
+.pipeline-flow .open.skip .pipe-bar {
+	fill: var(--diagram-muted);
+}
+
+.pipeline-flow .open.skip .pipe-mark circle {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-muted);
+}
+
+.pipeline-flow .open.skip .pipe-mark-pass {
+	visibility: hidden;
+}
+
+.pipeline-flow .open.skip .pipe-mark-skip {
+	visibility: visible;
+	stroke: var(--diagram-muted);
+}
+
+.pipeline-flow .pipe-gate.stop .pipe-bar {
+	fill: var(--diagram-red);
+}
+
+.pipeline-flow .pipe-gate.stop .pipe-mark circle {
+	fill: var(--diagram-red-low);
+	stroke: var(--diagram-red);
+}
+
+.pipeline-flow .pipe-gate.stop .pipe-mark-stop {
+	visibility: visible;
+	stroke: var(--diagram-red-high);
+}
+
+.pipeline-flow svg .pipe-gate.stop text {
+	fill: var(--diagram-red-high);
+}
+
+.pipeline-flow .pipe-entry {
+	opacity: 0;
+}
+
+.pipeline-flow .pipe-entry rect {
+	fill: var(--diagram-accent-low);
+	stroke: var(--diagram-accent);
+	stroke-width: 1.5;
+}
+
+.pipeline-flow svg .pipe-entry text {
+	font-size: 12.5px;
+}
+
+.pipeline-flow .pipe-icon path {
+	fill: none;
+	stroke: var(--diagram-accent-high);
+	stroke-width: 1.5;
+	stroke-linejoin: round;
+}
+
+.pipeline-flow .pipe-tail {
+	fill: none;
+	stroke: var(--diagram-accent);
+	stroke-dasharray: 3 3;
+	opacity: 0;
+}
+
+.pipeline-flow .pipe-token {
+	visibility: hidden;
+	pointer-events: none;
+}
+
+.pipeline-flow .pipe-token circle {
+	fill: var(--diagram-accent-high);
+	stroke: var(--sl-color-bg-nav);
+	stroke-width: 1.5;
+}
+
+.pipeline-flow .pipe-token.stop circle {
+	fill: var(--diagram-red-high);
+}
+
+.pipeline-flow .pipe-token path {
+	display: none;
+	fill: none;
+	stroke: var(--sl-color-bg-nav);
+	stroke-width: 1.5;
+	stroke-linejoin: round;
+}
+
+.pipeline-flow .pipe-token[data-icon='comment'] .pipe-token-comment,
+.pipeline-flow .pipe-token[data-icon='clock'] .pipe-token-clock {
+	display: inline;
+}
+
+.pipeline-flow [data-target] {
+	cursor: pointer;
+	outline: none;
+}
+
+.pipeline-flow [data-target]:hover .pipe-box {
+	stroke: var(--diagram-accent-high);
+}
+
+.pipeline-flow [data-target]:focus-visible .pipe-box {
+	stroke: var(--diagram-accent-high);
+	stroke-width: 3.5;
+}
+
+.pipeline-flow .pipe-gate:focus-visible .pipe-gate-hit {
+	stroke: var(--diagram-accent-high);
+	stroke-width: 2;
+}
+
+.pipeline-flow .pipe-text {
+	margin: 0.4rem 0 0;
+	padding-left: 1.25rem;
+}
+
+.pipeline-flow .diagram-details .pipe-text li {
+	padding: 0.1rem 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.pipeline-flow *,
+	.pipeline-flow .lit .pipe-loop-icon {
+		transition: none;
+		animation: none;
+	}
+}
+
+/* FanOut pipeline */
+
+/* The scrolling box is FanOut's .fan-scroll; the drawing's width limits are set inline. */
+.fan-pipeline svg text {
+	fill: var(--diagram-text);
+	font-size: 11px;
+}
+
+.fan-pipeline svg .fanp-title {
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.fan-pipeline svg .fanp-small,
+.fan-pipeline svg .fanp-reason {
+	fill: var(--diagram-muted);
+}
+
+.fan-pipeline svg .fanp-cap {
+	font-weight: 600;
+	fill: var(--diagram-muted);
+}
+
+/* The script's frame: it lights up, and its loop icon turns, while agents run. */
+.fan-pipeline .fanp-frame {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+	stroke-dasharray: 7 5;
+	transition: stroke 0.3s;
+}
+
+.fan-pipeline.live .fanp-frame {
+	stroke: var(--diagram-purple);
+}
+
+.fan-pipeline .fanp-loop {
+	fill: none;
+	stroke: var(--diagram-muted);
+	stroke-width: 2;
+}
+
+.fan-pipeline .fanp-loop-tip {
+	fill: var(--diagram-muted);
+	stroke: none;
+}
+
+.fan-pipeline.live .fanp-loop {
+	stroke: var(--diagram-purple);
+	animation: fanp-turn 3s linear infinite;
+}
+
+.fan-pipeline.live .fanp-loop-tip {
+	fill: var(--diagram-purple);
+}
+
+.fan-pipeline.paused .fanp-loop {
+	animation-play-state: paused;
+}
+
+@keyframes fanp-turn {
+	to {
+		transform: rotate(-360deg);
+	}
+}
+
+.fan-pipeline .fanp-counter rect {
+	fill: var(--sl-color-bg-nav);
+	stroke: var(--diagram-line);
+	transition: fill 0.3s, stroke 0.3s;
+}
+
+.fan-pipeline .fanp-counter.full rect {
+	fill: var(--diagram-amber-low);
+	stroke: var(--diagram-amber);
+}
+
+.fan-pipeline svg .fanp-counter text {
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.fan-pipeline svg .fanp-counter.full text {
+	fill: var(--diagram-amber-high);
+}
+
+.fan-pipeline .fanp-line {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+}
+
+.fan-pipeline .fanp-head {
+	fill: var(--diagram-line);
+}
+
+.fan-pipeline .fanp-box,
+.fan-pipeline .fanp-conv {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+	transition: stroke 0.3s;
+}
+
+.fan-pipeline .fanp-phase.busy .fanp-box,
+.fan-pipeline .fanp-conv {
+	stroke: var(--tone);
+}
+
+.fan-pipeline svg .fanp-phase.busy .fanp-run {
+	fill: var(--tone-high);
+}
+
+.fan-pipeline .fanp-slot {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-dasharray: 3 3;
+	transition: fill 0.2s, stroke 0.2s;
+}
+
+.fan-pipeline .fanp-slot.busy {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+	stroke-width: 1.5;
+	stroke-dasharray: none;
+}
+
+.fan-pipeline .fanp-badge rect {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+}
+
+.fan-pipeline svg .fanp-badge text {
+	fill: var(--tone-high);
+}
+
+.fan-pipeline .fanp-dot {
+	fill: var(--diagram-amber);
+	pointer-events: none;
+}
+
+.fan-pipeline .fanp-dot[data-look='run'] {
+	fill: var(--diagram-accent-high);
+}
+
+.fan-pipeline .fanp-dot[data-look='kept'] {
+	fill: var(--diagram-green);
+}
+
+.fan-pipeline .fanp-dot[data-look='out'] {
+	fill: var(--diagram-muted);
+}
+
+.fan-pipeline .fanp-dot[data-look='struck'] {
+	fill: var(--diagram-red);
+}
+
+.fan-pipeline .fanp-tray rect {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-dasharray: 4 4;
+}
+
+.fan-pipeline .fanp-tray:not(.empty) rect,
+.fan-pipeline .fanp-tray.tone-red:not(.empty) .fanp-line {
+	stroke: var(--tone);
+}
+
+.fan-pipeline .fanp-tray.tone-red:not(.empty) .fanp-head {
+	fill: var(--tone);
+}
+
+.fan-pipeline svg .fanp-tray.tone-red:not(.empty) .fanp-cap {
+	fill: var(--tone-high);
+}
+
+.fan-pipeline .fanp-strike {
+	stroke: var(--diagram-red);
+	stroke-width: 1.8;
+	stroke-dasharray: 1;
+}
+
+.fan-pipeline .fanp-track {
+	fill: var(--sl-color-bg-nav);
+	stroke: var(--diagram-line);
+}
+
+.fan-pipeline .fanp-fill {
+	fill: var(--tone);
+}
+
+.fan-pipeline .fanp-empty {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-dasharray: 4 4;
+}
+
+.fan-pipeline .fanp-result {
+	opacity: 0;
+	visibility: hidden;
+	transition: opacity 0.4s;
+}
+
+.fan-pipeline .fanp-result.shown {
+	opacity: 1;
+	visibility: visible;
+}
+
+.fan-pipeline .fanp-result rect {
+	fill: var(--diagram-surface);
+	stroke: var(--tone);
+	stroke-width: 1.5;
+}
+
+.fan-pipeline svg .fanp-cell-head {
+	font-weight: 600;
+	fill: var(--diagram-muted);
+}
+
+.fan-pipeline .fanp-rule {
+	stroke: var(--diagram-line);
+}
+
+.fan-pipeline .fanp-token {
+	fill: var(--diagram-accent-high);
+	stroke: var(--sl-color-bg-nav);
+	stroke-width: 1.5;
+	pointer-events: none;
+}
+
+.fan-pipeline .fanp-token-result {
+	fill: var(--diagram-green);
+}
+
+.fan-pipeline .fanp-phase[data-step] {
+	cursor: pointer;
+	outline: none;
+}
+
+.fan-pipeline .fanp-phase[data-step]:hover .fanp-box {
+	stroke: var(--diagram-accent-high);
+}
+
+.fan-pipeline .fanp-phase:focus-visible .fanp-box {
+	stroke: var(--diagram-accent-high);
+	stroke-width: 3.5;
+}
+
+.fan-pipeline .fanp-text {
+	margin: 0.4rem 0 0;
+	padding-left: 1.25rem;
+}
+
+.fan-pipeline .diagram-details .fanp-text li {
+	padding: 0.1rem 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.fan-pipeline *,
+	.fan-pipeline.live .fanp-loop {
+		transition: none;
+		animation: none;
+	}
+}

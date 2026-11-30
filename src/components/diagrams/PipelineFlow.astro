@@ -1,0 +1,909 @@
+---
+/**
+ * PipelineFlow: stages from left to right, with checkpoints between them and
+ * output boxes at the right-hand end. Each run sends a token in through an entry
+ * bubble, past the gates, and on to its outputs (or to the gate that stops it).
+ *
+ * Steps: step 1 shows the whole pipeline; after that every run gets one step per
+ * stage of its `path`, plus one for its output or for the gate that stops it. A
+ * hop from one stage to the next takes the token through the gate between them.
+ * Clicking a stage, gate, or output jumps to the step of the current run that
+ * reaches it (or to the first run that does).
+ *
+ * Stage, gate, and output ids share one namespace. Rendering throws on an
+ * unknown or repeated id, two gates in one place, a path hop that is neither to
+ * the next stage nor along `loopBack`, an output reached from anywhere but the
+ * last stage, and `stopsAt` naming a gate that is not right after the path.
+ *
+ * Up to 4 stages plus outputs (or 5 stages without outputs) fit the content
+ * column; longer pipelines keep their text size and scroll inside the figure.
+ *
+ * Usage in MDX:
+ *   import PipelineFlow from '../../../../components/diagrams/PipelineFlow.astro';
+ *   <PipelineFlow
+ *     title="One workflow, two ways in"
+ *     stages={[
+ *       { id: 'event', label: 'GitHub event', note: 'comment or cron', detail: 'An event starts the workflow.' },
+ *       { id: 'loop', label: 'Claude loop', detail: 'Claude works.', fence: { label: 'allowed tools only', loop: true } },
+ *     ]}
+ *     gates={[{ id: 'who', after: 'event', label: 'write access' }]}
+ *     outputs={[{ id: 'comment', label: 'PR comment' }, { id: 'log', label: 'run log' }]}
+ *     runs={[
+ *       { label: 'Interactive', entry: { text: '@claude review' }, output: 'comment' },
+ *       { label: 'No access', entry: { text: '@claude hi' }, path: ['event'], stopsAt: 'who' },
+ *     ]}
+ *   />
+ */
+import DiagramControls from './DiagramControls.astro';
+import { clamp, sentence, textWidth, type Tone } from './layout';
+
+interface CardItem {
+	/** Input name in code style, e.g. "claude_args" (about 17 characters). */
+	name: string;
+	/** Value shown under the name (about 80 characters). A run can override it with `cards`. */
+	value?: string;
+}
+interface Stage {
+	/** Unique among stages, gates, and outputs. */
+	id: string;
+	/** Stage name (about 12 characters per line, 3 lines; breaks after / - _ . @ when needed). */
+	label: string;
+	/** Smaller text inside the box (about 14 characters per line, 5 lines). */
+	note?: string;
+	/** What happens here (details list): the default text of every step that reaches this stage. */
+	detail: string;
+	/** A card hanging under the stage, e.g. the action's inputs. */
+	card?: { title?: string; items: CardItem[] };
+	/** A dashed fence around the stage, its caption (2 lines of about 18 characters), and an optional loop icon inside the stage. */
+	fence?: { label: string; loop?: boolean; tone?: Tone };
+	/** Colour family while the token is here. Defaults to accent. */
+	tone?: Tone;
+}
+interface Gate {
+	id: string;
+	/** Id of the stage this checkpoint follows; after the last stage it stands before the outputs. One per stage. */
+	after: string;
+	/** Label above the checkpoint (about 18 characters per line, 3 lines). */
+	label: string;
+	/** What the gate checks (in step 1 of the details list, and the default text where a run stops). */
+	detail?: string;
+}
+interface Output {
+	id: string;
+	/** About 11 characters per line, 2 lines. */
+	label: string;
+	/** Smaller text inside the box (about 13 characters per line, 3 lines). */
+	note?: string;
+	/** What ends up here (details list). */
+	detail?: string;
+	/** Colour family when lit. Defaults to green. */
+	tone?: Tone;
+}
+interface Run {
+	/** Run name, e.g. "Interactive" (button text and start of each step label). */
+	label: string;
+	/** What enters: a bubble with text (about 70 characters) and an icon. `icon` defaults to "comment". */
+	entry: { text: string; icon?: 'comment' | 'clock' | 'none' };
+	/** Stage ids in order: neighbours, or a jump along `loopBack`. Defaults to every stage. */
+	path?: string[];
+	/** Output id, or several for a split. The path must then end at the last stage. */
+	output?: string | string[];
+	/** Id of the gate that stops this run: the one right after the last stage of `path`. */
+	stopsAt?: string;
+	/** Ids of gates on the path that do not apply to this run (drawn open with a dash, not a pass). */
+	skips?: string[];
+	/** Step text by stage, gate, or output id, replacing the default; a list gives one text per visit of a looping run. */
+	at?: Record<string, string | string[]>;
+	/** Card values for this run: { stageId: { itemName: value } }. */
+	cards?: Record<string, Record<string, string>>;
+}
+interface Note {
+	/** 1-based step number (1 is the overview). */
+	atStep: number;
+	text: string;
+	tone?: 'info' | 'warn';
+}
+interface Props {
+	title: string;
+	/** Left to right, at least two. */
+	stages: Stage[];
+	/** Checkpoints between stages (or between the last stage and the outputs). */
+	gates?: Gate[];
+	/** Boxes at the right-hand end, top to bottom. */
+	outputs?: Output[];
+	runs: Run[];
+	/** A return line above the stages, from a later stage to an earlier one. */
+	loopBack?: { from: string; to: string; label?: string };
+	/** Text of step 1. A description of every stage, gate, and output follows it in the details list. */
+	intro?: { label?: string; detail?: string };
+	/** Caption before the run buttons. Defaults to "Runs". */
+	runsLabel?: string;
+	notes?: Note[];
+	stepMs?: number;
+}
+
+const {
+	title,
+	stages,
+	gates = [],
+	outputs = [],
+	runs,
+	loopBack,
+	intro = {},
+	runsLabel = 'Runs',
+	notes = [],
+	stepMs = 3400,
+} = Astro.props;
+
+// ---- Checks
+const fail = (message: string): never => {
+	throw new Error(`PipelineFlow "${title}": ${message}`);
+};
+const ids = new Set<string>();
+for (const { id } of [...stages, ...gates, ...outputs]) {
+	if (ids.has(id)) fail(`id "${id}" is used twice.`);
+	ids.add(id);
+}
+if (stages.length < 2) fail('needs at least two stages.');
+const last = stages.length - 1;
+const stageAt = (id: string, where: string): number => {
+	const i = stages.findIndex((s) => s.id === id);
+	return i >= 0 ? i : fail(`unknown stage id "${id}" in ${where}.`);
+};
+const gateAfter: (Gate | undefined)[] = stages.map(() => undefined);
+for (const g of gates) {
+	const i = stageAt(g.after, `gate "${g.id}"`);
+	if (gateAfter[i]) fail(`gates "${gateAfter[i]!.id}" and "${g.id}" both follow stage "${g.after}".`);
+	if (i === last && outputs.length === 0) fail(`gate "${g.id}" follows the last stage, but there are no outputs.`);
+	gateAfter[i] = g;
+}
+const loopFrom = loopBack ? stageAt(loopBack.from, 'loopBack') : -1;
+const loopTo = loopBack ? stageAt(loopBack.to, 'loopBack') : -1;
+if (loopBack && loopTo >= loopFrom) fail('loopBack must go from a later stage to an earlier one.');
+
+// ---- Text wrapping. Identifiers such as "claude-code-action@v1" may break after
+// a separator, which wrapText does not do.
+const wrap = (text: string, maxChars: number, maxLines: number): string[] => {
+	const pieces = text
+		.split(/\s+/)
+		.filter(Boolean)
+		.flatMap((word) => {
+			const parts = word.length <= maxChars ? [word] : word.split(/(?<=[/\-_.@=,:(])(?=[^/\-_.@=,:(])/);
+			const cut = parts.flatMap((p) => p.match(new RegExp(`.{1,${maxChars}}`, 'gu')) ?? []);
+			return cut.map((p, i) => ({ text: p, space: i === 0 }));
+		});
+	const lines: string[] = [];
+	for (const p of pieces) {
+		const line = lines[lines.length - 1];
+		const next = line === undefined ? p.text : `${line}${p.space ? ' ' : ''}${p.text}`;
+		if (line !== undefined && next.length <= maxChars) lines[lines.length - 1] = next;
+		else lines.push(p.text);
+	}
+	if (lines.length <= maxLines) return lines;
+	return [...lines.slice(0, maxLines - 1), `${lines[maxLines - 1].slice(0, maxChars - 1)}…`];
+};
+
+// ---- Layout (SVG user units). Bands from top to bottom: entry bubble, loop line,
+// gate labels, stage boxes with the rail through their top strip, captions, cards.
+const size = { label: 12, note: 11, gate: 11, caption: 11, card: 10.5, entry: 12.5 };
+const pad = 6;
+const gap = 36;
+const outGap = 58;
+const outW = 100;
+const tail = outputs.length ? outGap + outW : 0;
+const stageW = clamp((680 - 2 * pad - tail - last * gap) / stages.length, 100, 124);
+const W = Math.max(680, 2 * pad + stages.length * stageW + last * gap + tail);
+const x0 = (W - (stages.length * stageW + last * gap + tail)) / 2;
+const stageX = (i: number) => x0 + i * (stageW + gap);
+const centre = (i: number) => stageX(i) + stageW / 2;
+const gateX = (i: number) => stageX(i) + stageW + gap / 2;
+
+const bold = (w: number, font: number) => Math.floor(w / (font * 0.6));
+const plain = (w: number, font: number) => Math.floor(w / (font * 0.56));
+const widest = (lines: string[], font: number) => Math.max(0, ...lines.map((l) => textWidth(l, font)));
+
+const entries = runs.map((r, i) => {
+	const lines = wrap(r.entry.text, 38, 2);
+	const icon = r.entry.icon ?? 'comment';
+	const path = r.path ?? stages.map((s) => s.id);
+	if (path.length === 0) fail(`run "${r.label}" has an empty path.`);
+	const first = stageAt(path[0], `the path of run "${r.label}"`);
+	const w = widest(lines, size.entry) + (icon === 'none' ? 24 : 48);
+	return { run: i, lines, icon, w, x: clamp(centre(first) - w / 2, x0, W - x0 - w), h: lines.length * 16 + 14, cx: centre(first) };
+});
+const bubbleY = 4;
+const bubbleH = Math.max(0, ...entries.map((e) => e.h));
+const loopY = bubbleY + bubbleH + 30;
+const gateLines = gateAfter.map((g) => (g ? wrap(g.label, plain(116, size.gate), 3) : []));
+const gateLabelH = Math.max(0, ...gateLines.map((l) => l.length)) * 13;
+const railY = (loopBack ? loopY + 8 : bubbleY + bubbleH + 12) + gateLabelH + 36;
+const boxY = railY - 15;
+const gateLabelBottom = railY - 34;
+
+const boxes = stages.map((s) => {
+	const label = wrap(s.label, bold(stageW - 12, size.label), 3);
+	const note = s.note ? wrap(s.note, plain(stageW - 12, size.note), 5) : [];
+	const textBottom = railY + 23 + label.length * 15 + (note.length ? note.length * 14 + 3 : 0);
+	return { label, note, textBottom, h: textBottom - boxY + (s.fence?.loop ? 32 : 0) + 8 };
+});
+const boxH = Math.max(...boxes.map((b) => b.h), 70);
+
+const fences = stages.map((s, i) => {
+	if (!s.fence) return undefined;
+	const caption = wrap(s.fence.label, plain(stageW + gap - 14, size.caption), 2);
+	return { caption, x: stageX(i) - 8, y: boxY - 8, w: stageW + 16, h: boxH + 16, captionY: boxY + boxH + 24 };
+});
+
+const cardW = stageW + gap - 14;
+interface CardBox {
+	stage: number;
+	/** -1 for the values the stage itself gives. */
+	run: number;
+	lines: { text: string; kind: 'title' | 'name' | 'value'; y: number }[];
+	x: number;
+	y: number;
+	h: number;
+}
+const cards: CardBox[] = [];
+const cardTop = (i: number) => boxY + boxH + (fences[i] ? 22 + fences[i]!.caption.length * 14 : 14);
+const ownCards = (i: number) => runs.map((r, k) => (r.cards?.[stages[i].id] ? k : -1)).filter((k) => k >= 0);
+stages.forEach((s, i) => {
+	const card = s.card;
+	if (!card) return;
+	for (const run of [-1, ...ownCards(i)]) {
+		const values = run < 0 ? {} : runs[run].cards![s.id];
+		const lines: CardBox['lines'] = [];
+		let y = 0;
+		const add = (text: string, kind: CardBox['lines'][0]['kind'], step: number) => lines.push({ text, kind, y: (y += step) });
+		if (card.title) wrap(card.title, plain(cardW - 16, size.card), 1).forEach((t) => add(t, 'title', 16));
+		for (const item of card.items) {
+			wrap(item.name, Math.floor((cardW - 16) / (size.card * 0.61)), 2).forEach((t, k) => add(t, 'name', k ? 13 : 17));
+			const value = values[item.name] ?? item.value;
+			if (value) wrap(value, plain(cardW - 22, size.card), 5).forEach((t) => add(t, 'value', 13));
+		}
+		cards.push({ stage: i, run, lines, x: centre(i) - cardW / 2, y: cardTop(i), h: y + 9 });
+	}
+});
+
+const outX = stageX(last) + stageW + outGap;
+const trunkX = outX - 16;
+let outY = railY - 20;
+const outs = outputs.map((o) => {
+	const label = wrap(o.label, bold(outW - 20, size.label), 2);
+	const note = o.note ? wrap(o.note, plain(outW - 20, size.note), 3) : [];
+	const h = Math.max(40, 18 + label.length * 15 + note.length * 13.5);
+	const box = { label, note, h, y: outY, cy: outY + h / 2 };
+	outY += h + 10;
+	return box;
+});
+const H =
+	Math.max(
+		boxY + boxH,
+		...fences.map((f, i) => (f ? cardTop(i) - 8 : 0)),
+		...cards.map((c) => c.y + c.h),
+		outputs.length ? outY - 10 : 0,
+	) + 6;
+
+// ---- Lines. Each has a key so a run can light the ones it has used.
+type Point = [number, number];
+const segs: { key: string; pts: Point[] }[] = [];
+const segKey = (a: string, b: string) => `${a}>${b}`;
+stages.slice(1).forEach((s, i) => {
+	segs.push({
+		key: segKey(stages[i].id, s.id),
+		pts: [
+			[stageX(i) + stageW, railY],
+			[stageX(i + 1), railY],
+		],
+	});
+});
+const toOutput = (k: number, startX: number, endX: number): Point[] => [
+	[startX, railY],
+	[trunkX, railY],
+	[trunkX, outs[k].cy],
+	[endX, outs[k].cy],
+];
+outputs.forEach((o, k) => segs.push({ key: segKey(stages[last].id, o.id), pts: toOutput(k, stageX(last) + stageW, outX) }));
+const loopPts = (endY: number): Point[] => [
+	[centre(loopFrom), endY],
+	[centre(loopFrom), loopY],
+	[centre(loopTo), loopY],
+	[centre(loopTo), endY],
+];
+if (loopBack) segs.push({ key: segKey(loopBack.from, loopBack.to), pts: loopPts(boxY) });
+const pathOf = (pts: Point[]) => `M ${pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(' L ')}`;
+/** A small arrowhead at the end of a line. */
+const headOf = (pts: Point[]) => {
+	const [x, y] = pts[pts.length - 1];
+	const [px, py] = pts[pts.length - 2];
+	const dx = Math.sign(Math.round(x - px));
+	const dy = Math.sign(Math.round(y - py));
+	return `M ${x} ${y} L ${x - dx * 7 - dy * 4} ${y - dy * 7 - dx * 4} L ${x - dx * 7 + dy * 4} ${y - dy * 7 + dx * 4} Z`;
+};
+
+// ---- Steps
+interface Frame {
+	/** Run index, -1 for the overview. */
+	run: number;
+	/** Where the token goes; several routes when the output is a split. */
+	routes: Point[][];
+	/** Gate crossed (or hit) on the way, and how far along the route it stands. */
+	gate?: string;
+	gateAt: number;
+	stop: boolean;
+	enter: boolean;
+	from: string | null;
+	/** Stage or output ids reached at the end of the step. */
+	to: string[];
+	done: string[];
+	passed: string[];
+	/** Gates that do not apply to this run. */
+	skips: string[];
+	used: string[];
+	using: string[];
+	/** Horizontal centre to keep in view on phones. */
+	focus: number;
+}
+interface Step {
+	label: string;
+	parts: string[];
+	frame: Frame;
+}
+const textAt = (r: Run, id: string, visit = 0): string | undefined => {
+	const t = r.at?.[id];
+	return Array.isArray(t) ? t[Math.min(visit, t.length - 1)] : t;
+};
+/** Stages whose own `detail` appears in at least one run step. */
+const told = new Set<string>();
+const steps: Step[] = [
+	{
+		label: intro.label ?? 'The pipeline',
+		parts: [intro.detail ?? 'The stages, from left to right'],
+		frame: { run: -1, routes: [], gateAt: 0, stop: false, enter: false, from: null, to: [], done: [], passed: [], skips: [], used: [], using: [], focus: 0 },
+	},
+];
+runs.forEach((r, run) => {
+	const where = `run "${r.label}"`;
+	const path = (r.path ?? stages.map((s) => s.id)).map((id) => stageAt(id, `the path of ${where}`));
+	for (const id of Object.keys(r.at ?? {})) if (!ids.has(id)) fail(`unknown id "${id}" in "at" of ${where}.`);
+	for (const [id, values] of Object.entries(r.cards ?? {})) {
+		const card = stages[stageAt(id, `"cards" of ${where}`)].card ?? fail(`stage "${id}" has no card, but ${where} gives it values.`);
+		for (const name of Object.keys(values)) {
+			if (!card.items.some((c) => c.name === name)) fail(`unknown card item "${name}" of stage "${id}" in ${where}.`);
+		}
+	}
+	for (const id of r.skips ?? []) {
+		if (!gates.some((g) => g.id === id)) fail(`unknown gate id "${id}" in "skips" of ${where}.`);
+		if (id === r.stopsAt) fail(`${where} both skips and stops at "${id}".`);
+	}
+	const outIds = r.output === undefined ? [] : [r.output].flat();
+	const outIdx = outIds.map((id) => {
+		const k = outputs.findIndex((o) => o.id === id);
+		return k >= 0 ? k : fail(`unknown output id "${id}" in ${where}.`);
+	});
+	const end = path[path.length - 1];
+	if (outIds.length && r.stopsAt !== undefined) fail(`${where} has both "output" and "stopsAt".`);
+	if (outIds.length && end !== last) fail(`${where} has an output, so its path must end at the last stage "${stages[last].id}".`);
+	if (r.stopsAt !== undefined && gateAfter[end]?.id !== r.stopsAt) {
+		fail(
+			gates.some((g) => g.id === r.stopsAt)
+				? `${where} cannot stop at "${r.stopsAt}": that gate is not right after "${stages[end].id}".`
+				: `unknown gate id "${r.stopsAt}" in ${where}.`,
+		);
+	}
+	let done: string[] = [];
+	let passed: string[] = [];
+	const used: string[] = [];
+	const visits = new Map<string, number>();
+	const visitOf = (id: string) => {
+		const n = visits.get(id) ?? 0;
+		visits.set(id, n + 1);
+		return n;
+	};
+	const passText = (g: Gate) => {
+		const t = textAt(r, g.id, visitOf(g.id));
+		const how = r.skips?.includes(g.id) ? `The checkpoint “${g.label}” does not apply to this run` : `Passes the checkpoint “${g.label}”`;
+		return `${how}${t ? `: ${t}` : ''}`;
+	};
+	const base = () => ({ run, gateAt: 0, stop: false, enter: false, done: [...done], passed: [...passed], skips: r.skips ?? [], used: [...used] });
+	path.forEach((i, k) => {
+		const s = stages[i];
+		const prev = k > 0 ? path[k - 1] : -1;
+		const looped = k > 0 && prev === loopFrom && i === loopTo;
+		if (k > 0 && i !== prev + 1 && !looped) fail(`${where} cannot go from "${stages[prev].id}" to "${s.id}".`);
+		const gate = k > 0 && !looped ? gateAfter[prev] : undefined;
+		const parts: string[] = [];
+		const icon = r.entry.icon ?? 'comment';
+		if (k === 0) parts.push(`${icon === 'clock' ? 'A clock starts the run' : icon === 'comment' ? 'A comment starts the run' : 'Enters'}: “${r.entry.text}”`);
+		if (looped) parts.push(`Goes back along the loop${loopBack!.label ? `: ${loopBack!.label}` : ''}`);
+		if (gate) parts.push(passText(gate));
+		const own = textAt(r, s.id, visitOf(s.id));
+		if (own === undefined) told.add(s.id);
+		parts.push(own ?? s.detail);
+		const set = r.cards?.[s.id];
+		if (set) parts.push(`Card: ${Object.entries(set).map(([n, v]) => `${n} = ${v}`).join('; ')}`);
+		if (looped) {
+			// A new lap: the stages and gates from here on are ahead of the token again.
+			done = done.filter((id) => stageAt(id, where) < i);
+			passed = passed.filter((id) => stageAt(gates.find((g) => g.id === id)!.after, where) < i);
+		}
+		const key = k > 0 ? segKey(stages[prev].id, s.id) : '';
+		const to: Point = [centre(i), railY];
+		const route: Point[] = looped ? loopPts(railY) : [k === 0 ? [centre(i), bubbleY + entries[run].h + 8] : [centre(prev), railY], to];
+		steps.push({
+			label: `${r.label}: ${s.label}`,
+			parts,
+			frame: {
+				...base(),
+				routes: [route],
+				gate: gate?.id,
+				gateAt: gate ? (gateX(prev) - centre(prev)) / (centre(i) - centre(prev)) : 0,
+				enter: k === 0,
+				from: k > 0 ? stages[prev].id : null,
+				to: [s.id],
+				using: key ? [key] : [],
+				focus: centre(i),
+			},
+		});
+		done.push(s.id);
+		if (gate) passed.push(gate.id);
+		if (key) used.push(key);
+	});
+	const endGate = gateAfter[end];
+	if (r.stopsAt !== undefined) {
+		const g = endGate!;
+		const why = textAt(r, g.id, visitOf(g.id)) ?? g.detail;
+		steps.push({
+			label: `${r.label}: stopped`,
+			parts: [`Stopped at the checkpoint “${g.label}”${why ? `: ${why}` : ''}`],
+			frame: {
+				...base(),
+				routes: [
+					[
+						[centre(end), railY],
+						[gateX(end) - 14, railY],
+					],
+				],
+				gate: g.id,
+				gateAt: 1,
+				stop: true,
+				from: stages[end].id,
+				to: [],
+				using: [],
+				focus: gateX(end),
+			},
+		});
+	} else if (outIds.length) {
+		const routes = outIdx.map((k) => toOutput(k, centre(end), outX - 2));
+		const length = routes[0].slice(1).reduce((n, p, k) => n + Math.hypot(p[0] - routes[0][k][0], p[1] - routes[0][k][1]), 0);
+		const names = outIdx.map((k) => outputs[k].label).join(' and ');
+		steps.push({
+			label: `${r.label}: ${names}`,
+			parts: [
+				...(endGate ? [passText(endGate)] : []),
+				`Output: ${names}`,
+				...outIdx.map((k) => textAt(r, outputs[k].id) ?? outputs[k].detail ?? '').filter(Boolean),
+			],
+			frame: {
+				...base(),
+				routes,
+				gate: endGate?.id,
+				gateAt: endGate ? (gateX(end) - centre(end)) / length : 0,
+				from: stages[end].id,
+				to: outIds,
+				using: outIds.map((id) => segKey(stages[end].id, id)),
+				focus: outX + outW / 2,
+			},
+		});
+	}
+});
+const tokens = Math.max(1, ...steps.map((s) => s.frame.routes.length));
+const firstStep = (run: number) => steps.findIndex((s) => s.frame.run === run);
+const stepNotes = (i: number) => notes.filter((n) => n.atStep - 1 === i);
+for (const n of notes) if (n.atStep < 1 || n.atStep > steps.length) fail(`a note is at step ${n.atStep}, but there are ${steps.length} steps.`);
+
+// ---- Text equivalent of the drawing (step 1) and the clickable parts
+const reached = (id: string) => steps.some((s) => s.frame.to.includes(id) || s.frame.gate === id);
+const stageText = (s: Stage) =>
+	[
+		s.note ?? '',
+		s.card ? `Card${s.card.title ? ` “${s.card.title}”` : ''}: ${s.card.items.map((i) => (i.value ? `${i.name} = ${i.value}` : i.name)).join(', ')}` : '',
+		s.fence ? `Inside a fence: “${s.fence.label}”${s.fence.loop ? ', with a loop icon' : ''}` : '',
+		told.has(s.id) ? '' : s.detail,
+	]
+		.filter(Boolean)
+		.map(sentence)
+		.join(' ');
+const outputText = (o: Output) => `${o.label}${[o.note, reached(o.id) ? '' : o.detail].filter(Boolean).map((t) => ` (${t})`).join('')}`;
+const button = (id: string, name: string) =>
+	reached(id)
+		? { role: 'button' as const, tabindex: 0, 'data-target': id, 'aria-label': `${name}. Jump to the step that reaches it` }
+		: { 'aria-hidden': 'true' as const };
+---
+
+<figure
+	class="diagram pipeline-flow not-content"
+	data-step-ms={stepMs}
+	data-count={steps.length}
+	data-frames={JSON.stringify(steps.map((s) => s.frame))}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	<div class="pipe-runs" role="group" aria-label={runsLabel}>
+		<span aria-hidden="true">{runsLabel}</span>
+		{
+			runs.map((r, i) => (
+				<button type="button" data-step={firstStep(i)} data-run-button={i}>
+					{r.label}
+				</button>
+			))
+		}
+	</div>
+	<div class="pipe-scroll" role="region" aria-label={`${title} (drawing)`} tabindex="0">
+		<svg
+			viewBox={`0 0 ${W.toFixed(1)} ${H.toFixed(1)}`}
+			style={`min-width: ${Math.round(W * 0.92)}px; max-width: ${Math.round(W * 1.06)}px`}
+			role="group"
+			aria-label={`${title}: a pipeline from left to right. The list below describes every stage, checkpoint, output, and run.`}
+		>
+			<g aria-hidden="true">
+				{
+					entries.map((e) => (
+						<path class="pipe-tail" data-run={e.run} d={`M ${e.cx} ${bubbleY + e.h} V ${boxY}`} />
+					))
+				}
+				{
+					// Plain lines first, then the lit copies, so lines that share a stretch never hide a lit one.
+					['pipe-seg', 'pipe-seg pipe-seg-lit'].map((layer) =>
+						segs.map((s) => (
+							<g class={layer} data-seg={layer === 'pipe-seg' ? undefined : s.key}>
+								<path class="pipe-line" d={pathOf(s.pts)} />
+								<path class="pipe-head" d={headOf(s.pts)} />
+							</g>
+						)),
+					)
+				}
+				{
+					loopBack?.label && (
+						<text class="pipe-loop-label" x={(centre(loopFrom) + centre(loopTo)) / 2} y={loopY - 6} text-anchor="middle">
+							{loopBack.label}
+						</text>
+					)
+				}
+				{
+					fences.map(
+						(f, i) =>
+							f && (
+								<g class={`pipe-fence tone-${stages[i].fence!.tone ?? 'amber'}`} data-fence={stages[i].id}>
+									<rect x={f.x} y={f.y} width={f.w} height={f.h} rx="10" />
+									{f.caption.map((line, k) => (
+										<text x={centre(i)} y={f.captionY + k * 14} text-anchor="middle">
+											{line}
+										</text>
+									))}
+								</g>
+							),
+					)
+				}
+				{
+					cards.map((c) => (
+						<g class="pipe-card" data-card={stages[c.stage].id} data-run={c.run} data-own={ownCards(c.stage).join(' ')}>
+							{!fences[c.stage] && <path d={`M ${centre(c.stage)} ${boxY + boxH} V ${c.y}`} />}
+							<rect x={c.x} y={c.y} width={cardW} height={c.h} rx="5" />
+							{c.lines.map((l) => (
+								<text class={`pipe-card-${l.kind}`} x={c.x + (l.kind === 'value' ? 14 : 8)} y={c.y + l.y}>
+									{l.text}
+								</text>
+							))}
+						</g>
+					))
+				}
+			</g>
+			{
+				stages.map((s, i) => (
+					<g class={`pipe-stage tone-${s.tone ?? 'accent'}`} data-place={s.id} {...button(s.id, `Stage ${i + 1}: ${s.label}`)}>
+						<rect class="pipe-box" x={stageX(i)} y={boxY} width={stageW} height={boxH} rx="8" />
+						<path class="pipe-track" d={`M ${stageX(i) + 8} ${railY} H ${stageX(i) + stageW - 8}`} />
+						<circle class="pipe-station" cx={centre(i)} cy={railY} r="4" />
+						{boxes[i].label.map((line, k) => (
+							<text class="pipe-label" x={centre(i)} y={railY + 31 + k * 15} text-anchor="middle">
+								{line}
+							</text>
+						))}
+						{boxes[i].note.map((line, k) => (
+							<text class="pipe-note" x={centre(i)} y={railY + 34 + boxes[i].label.length * 15 + k * 14} text-anchor="middle">
+								{line}
+							</text>
+						))}
+						{s.fence?.loop && (
+							<g transform={`translate(${centre(i)} ${boxes[i].textBottom + 17})`}>
+								<g class="pipe-loop-icon">
+									<path d="M 8.2 -5.7 A 10 10 0 1 0 10 0" />
+									<path class="pipe-loop-tip" d="M 10.5 -10.5 L 10.5 -3 L 3.5 -5 Z" />
+								</g>
+							</g>
+						)}
+					</g>
+				))
+			}
+			{
+				gateAfter.map(
+					(g, i) =>
+						g && (
+							<g class="pipe-gate" data-gate={g.id} {...button(g.id, `Checkpoint: ${g.label}`)}>
+								<rect class="pipe-gate-hit" x={gateX(i) - 13} y={railY - 32} width="26" height="84" rx="6" />
+								{gateLines[i].map((line, k) => (
+									<text x={gateX(i)} y={gateLabelBottom - (gateLines[i].length - 1 - k) * 13} text-anchor="middle">
+										{line}
+									</text>
+								))}
+								<rect class="pipe-bar pipe-bar-top" x={gateX(i) - 3} y={railY - 18} width="6" height="18" />
+								<rect class="pipe-bar pipe-bar-bottom" x={gateX(i) - 3} y={railY} width="6" height="18" />
+								<g class="pipe-mark" transform={`translate(${gateX(i)} ${railY + 40})`}>
+									<circle r="8.5" />
+									<path class="pipe-mark-pass" d="M -4 0.5 L -1 3.5 L 4.5 -3" />
+									<path class="pipe-mark-skip" d="M -4 0 H 4" />
+									<path class="pipe-mark-stop" d="M -3.2 -3.2 L 3.2 3.2 M 3.2 -3.2 L -3.2 3.2" />
+								</g>
+							</g>
+						),
+				)
+			}
+			{
+				outputs.map((o, k) => {
+					const { label, note, y, h, cy } = outs[k];
+					const top = cy - (label.length * 15 + note.length * 13.5) / 2;
+					return (
+						<g class={`pipe-output tone-${o.tone ?? 'green'}`} data-place={o.id} {...button(o.id, `Output: ${o.label}`)}>
+							<rect class="pipe-box" x={outX} y={y} width={outW} height={h} rx="8" />
+							{label.map((line, j) => (
+								<text class="pipe-label" x={outX + 13} y={top + 11.5 + j * 15}>
+									{line}
+								</text>
+							))}
+							{note.map((line, j) => (
+								<text class="pipe-note" x={outX + 13} y={top + 11 + label.length * 15 + j * 13.5}>
+									{line}
+								</text>
+							))}
+						</g>
+					);
+				})
+			}
+			<g aria-hidden="true">
+				{
+					entries.map((e) => (
+						<g class="pipe-entry" data-run={e.run} data-icon={e.icon}>
+							<rect x={e.x} y={bubbleY} width={e.w} height={e.h} rx="12" />
+							{e.icon !== 'none' && (
+								<g class="pipe-icon" transform={`translate(${e.x + 20} ${bubbleY + e.h / 2})`}>
+									{e.icon === 'clock' ? (
+										<path d="M 8 0 A 8 8 0 1 1 -8 0 A 8 8 0 1 1 8 0 M 0 -5 V 0 L 3.5 2.5" />
+									) : (
+										<path d="M -8 -7 H 8 V 4 H -1 L -5 8 V 4 H -8 Z M -4.5 -3.5 H 4.5 M -4.5 0.5 H 2" />
+									)}
+								</g>
+							)}
+							{e.lines.map((line, k) => (
+								<text x={e.x + (e.icon === 'none' ? 12 : 36)} y={bubbleY + 19 + k * 16}>
+									{line}
+								</text>
+							))}
+						</g>
+					))
+				}
+				{
+					[...Array(tokens).keys()].map(() => (
+						<g class="pipe-token">
+							<circle r="10" />
+							<path class="pipe-token-comment" d="M -5 -4.5 H 5 V 2.5 H -0.5 L -3.5 5 V 2.5 H -5 Z" />
+							<path class="pipe-token-clock" d="M 5.5 0 A 5.5 5.5 0 1 1 -5.5 0 A 5.5 5.5 0 1 1 5.5 0 M 0 -3.5 V 0 L 2.3 1.7" />
+						</g>
+					))
+				}
+			</g>
+		</svg>
+	</div>
+	{
+		notes.length > 0 && (
+			<div class="diagram-notes" aria-hidden="true">
+				{notes.map((n) => (
+					<p class={`diagram-note note-${n.tone ?? 'info'}`} data-note-step={n.atStep - 1}>
+						{n.text}
+					</p>
+				))}
+			</div>
+		)
+	}
+	<DiagramControls labels={steps.map((s) => s.label)} />
+	<ol class="diagram-details">
+		{
+			steps.map((s, i) => (
+				<li>
+					<strong>{sentence(s.label)}</strong> {s.parts.map(sentence).join(' ')}
+					{stepNotes(i).map((n) => (
+						<span> Note: {sentence(n.text)}</span>
+					))}
+					{i === 0 && (
+						<ul class="pipe-text">
+							{stages.map((st, k) => (
+								<>
+									<li>
+										Stage {k + 1}, <strong>{sentence(st.label)}</strong> {stageText(st)}
+									</li>
+									{gateAfter[k] && (
+										<li>
+											Checkpoint “{gateAfter[k]!.label}”{gateAfter[k]!.detail ? `: ${sentence(gateAfter[k]!.detail!)}` : '.'}
+										</li>
+									)}
+								</>
+							))}
+							{outputs.length > 0 && <li>Outputs: {sentence(outputs.map(outputText).join(', '))}</li>}
+							{loopBack && (
+								<li>
+									A loop goes back from {stages[loopFrom].label} to {sentence(`${stages[loopTo].label}${loopBack.label ? `: ${loopBack.label}` : ''}`)}
+								</li>
+							)}
+						</ul>
+					)}
+				</li>
+			))
+		}
+	</ol>
+</figure>
+
+<script>
+	import { createStepPlayer, prefersReducedMotion } from './stepPlayer';
+
+	type Point = [number, number];
+	interface Frame {
+		run: number;
+		routes: Point[][];
+		gate?: string;
+		gateAt: number;
+		stop: boolean;
+		enter: boolean;
+		from: string | null;
+		to: string[];
+		done: string[];
+		passed: string[];
+		skips: string[];
+		used: string[];
+		using: string[];
+		focus: number;
+	}
+
+	const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+	const ease = (p: number) => (p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2);
+	/** The share of a step spent moving; the rest holds the end state still. */
+	const MOVE = 0.6;
+
+	/** The point a fraction `f` of the way along a line of points. */
+	const along = (pts: Point[], f: number): Point => {
+		const lengths = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
+		let left = f * lengths.reduce((a, b) => a + b, 0);
+		for (let i = 0; i < lengths.length; i++) {
+			if (left <= lengths[i] && lengths[i] > 0) {
+				const k = left / lengths[i];
+				return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * k, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * k];
+			}
+			left -= lengths[i];
+		}
+		return pts[pts.length - 1];
+	};
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.pipeline-flow')) {
+		const frames = JSON.parse(fig.dataset.frames!) as Frame[];
+		const all = <T extends Element>(sel: string) => [...fig.querySelectorAll<T>(sel)];
+		const placeEls = all<SVGGElement>('[data-place]');
+		const gateEls = all<SVGGElement>('[data-gate]');
+		const segEls = all<SVGGElement>('[data-seg]');
+		const fenceEls = all<SVGGElement>('[data-fence]');
+		const cardEls = all<SVGGElement>('[data-card]');
+		const entryEls = all<SVGGElement>('.pipe-entry');
+		const tailEls = all<SVGPathElement>('.pipe-tail');
+		const tokenEls = all<SVGGElement>('.pipe-token');
+		const noteEls = all<HTMLElement>('.diagram-note');
+		const runBtns = all<HTMLButtonElement>('[data-run-button]');
+		const scroller = fig.querySelector<HTMLElement>('.pipe-scroll')!;
+		const svg = scroller.querySelector('svg')!;
+
+		let step = 0;
+		let drawn = '';
+
+		const draw = (f: Frame, p: number) => {
+			// The entry bubble arrives first, then its token drops to the first stage.
+			const bubble = f.enter ? clamp01(p / 0.3) : 1;
+			const move = ease(f.enter ? clamp01((p - 0.35) / 0.65) : p);
+			const arrived = move >= 1;
+			const here = arrived && !f.stop ? f.to : f.from ? [f.from] : [];
+			fig.classList.toggle('running', f.run >= 0);
+			placeEls.forEach((el) => {
+				const id = el.dataset.place!;
+				const at = here.includes(id);
+				el.classList.toggle('lit', at);
+				el.classList.toggle('done', !at && f.done.includes(id));
+			});
+			fenceEls.forEach((el) => el.classList.toggle('lit', here.includes(el.dataset.fence!)));
+			segEls.forEach((el) => {
+				const key = el.dataset.seg!;
+				el.classList.toggle('lit', f.used.includes(key) || (f.using.includes(key) && move > 0.3));
+			});
+			gateEls.forEach((el) => {
+				const id = el.dataset.gate!;
+				const now = f.gate === id;
+				el.classList.toggle('stop', now && f.stop && arrived);
+				el.classList.toggle('skip', f.skips.includes(id));
+				el.classList.toggle('open', now ? !f.stop && move > f.gateAt * 0.5 : f.passed.includes(id));
+			});
+			cardEls.forEach((el) => {
+				const own = el.dataset.own!.split(' ').filter(Boolean).map(Number);
+				el.classList.toggle('shown', Number(el.dataset.run) === (own.includes(f.run) ? f.run : -1));
+				el.classList.toggle('lit', here.includes(el.dataset.card!));
+			});
+			entryEls.forEach((el) => {
+				const on = Number(el.dataset.run) === f.run;
+				el.style.opacity = on ? String(bubble) : '0';
+				el.setAttribute('transform', `translate(${on ? ((bubble - 1) * 24).toFixed(1) : 0} 0)`);
+			});
+			tailEls.forEach((el) => (el.style.opacity = Number(el.dataset.run) === f.run ? String(bubble) : '0'));
+			tokenEls.forEach((el, k) => {
+				const route = f.routes[k];
+				el.style.visibility = route && bubble >= 1 ? 'visible' : 'hidden';
+				if (!route) return;
+				const [x, y] = along(route, move);
+				el.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+				el.dataset.icon = entryEls[f.run].dataset.icon;
+				el.classList.toggle('stop', f.stop && arrived);
+			});
+		};
+
+		const player = createStepPlayer(fig, {
+			count: Number(fig.dataset.count),
+			onStep: (i) => {
+				step = i;
+				const { run, focus } = frames[i];
+				noteEls.forEach((n) => n.classList.toggle('active', Number(n.dataset.noteStep) === i));
+				runBtns.forEach((b, k) => {
+					b.classList.toggle('on', k === run);
+					if (k === run) b.setAttribute('aria-current', 'true');
+					else b.removeAttribute('aria-current');
+				});
+				// On narrow screens the drawing scrolls; keep the active stage in view.
+				if (scroller.scrollWidth > scroller.clientWidth) {
+					const scale = svg.clientWidth / svg.viewBox.baseVal.width;
+					scroller.scrollTo({
+						left: focus * scale - scroller.clientWidth / 2,
+						behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+					});
+				}
+			},
+			onFrame: (t, playing) => {
+				const frac = t - Math.floor(t);
+				// A step picked by hand (paused, frac 0) shows its end state; pausing mid-step freezes the motion.
+				const still = prefersReducedMotion() || (!playing && frac === 0);
+				const p = still ? 1 : clamp01(frac / MOVE);
+				const key = `${step}|${p.toFixed(4)}`;
+				if (key === drawn) return;
+				drawn = key;
+				draw(frames[step], p);
+			},
+		});
+
+		// Stages, gates, and outputs jump within the current run when it reaches them.
+		const reaches = (f: Frame, id: string) => f.to.includes(id) || f.gate === id;
+		for (const el of all<SVGGElement>('[data-target]')) {
+			const go = () => {
+				const id = el.dataset.target!;
+				const own = frames.findIndex((f) => f.run === frames[step].run && reaches(f, id));
+				player.jumpTo(own >= 0 ? own : frames.findIndex((f) => reaches(f, id)));
+			};
+			el.addEventListener('click', go);
+			el.addEventListener('keydown', (e) => {
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					go();
+				}
+			});
+		}
+	}
+</script>

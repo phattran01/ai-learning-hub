@@ -238,7 +238,7 @@ The danger is a loop on a condition that will never pass. Two protections:
 - **`stop_hook_active`** in the input is `true` when Claude is already continuing because of a Stop hook. Check it and let Claude stop.
 - **The cap.** After eight blocks in a row with no tool call in between, Claude Code overrides the hook and ends the turn. The count resets each time Claude calls a tool, so Claude can edit and fail for a long time without reaching it. Do not rely on the cap alone.
 
-`/goal` is a session-scoped, prompt-based Stop hook: you type a condition instead of configuring a script. It gets its own lesson, Loops, goals, and scheduling.
+`/goal` is a session-scoped, prompt-based Stop hook: you type a condition instead of configuring a script. It gets its own lesson, [Loops, goals, and scheduling](../loops-and-scheduling/).
 
 ### When a hook does nothing
 
