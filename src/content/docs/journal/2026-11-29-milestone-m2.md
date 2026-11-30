@@ -20,6 +20,7 @@ Build the next three unbuilt lessons, which are milestone M2: L1.4 Hooks, L1.5 S
    - Every step of each page's diagrams was clicked, with no console errors. `FanOut`'s pinned "without" step also switches the toggle.
    - No sideways scroll at 375px on the three pages.
    - Selected claims were checked against the docs. Not every claim on the pages was re-checked.
+6. **`.claude/worktrees/` was added to this hub's `.gitignore`**, as the worktrees docs recommend, with the learner's yes.
 
 ## What this run cost
 
@@ -53,6 +54,5 @@ About 751k subagent tokens: 129k for `Timeline`, 145k for `FanOut`, 171k for Hoo
 - Study: `/learn-next` still recommends L0.1.
 - Publish M2 with `/learn-publish` when ready.
 - Build M1.5 (`PathwayMap`, which is not a lesson, so `/learn-build next` skips it) and M3 (L1.7 to L1.10).
-- Decide whether to add `.claude/worktrees/` to this hub's `.gitignore`, as the docs recommend.
 - Bring the M2 specs in the course plan in line with the corrections above.
 - Answer the plan's open questions before M6 (API access for Track 4).
