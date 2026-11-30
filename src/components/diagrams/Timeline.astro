@@ -1,0 +1,918 @@
+---
+/**
+ * Timeline: something happening over time, left to right, in two variants.
+ *
+ * - `lifecycle`: one lane of ordered event `markers` (some `blockable`, drawn as
+ *   a shield). Each step moves a token to a marker and can open a hook box, send
+ *   a feedback bubble or a context chip to the actor at the top left, and loop
+ *   the token back to an earlier marker. `run` groups consecutive steps.
+ * - `lanes`: several `lanes` on a shared time axis where each step is one
+ *   column. `events` appear as the playhead reaches their step: markers, forks,
+ *   ends, prompt bubbles, pass/block marks, periodic ticks, stacked bars, and a
+ *   level. `git` adds a history strip on top with boxes that peel off `main` and
+ *   can fade.
+ *
+ * Step numbers (`at`, `start`, `end`, `fadeAt`, `atStep`) are 1-based. Event
+ * positions may be fractional: `at: 2.5` is halfway through step 2.
+ * On narrow screens the drawing scrolls sideways inside the figure and follows
+ * the active step; the page itself never scrolls sideways.
+ *
+ * Usage in MDX:
+ *   import Timeline from '../../../components/diagrams/Timeline.astro';
+ *   <Timeline variant="lifecycle" title="Where hooks fire"
+ *     markers={[{ id: 'prompt', label: 'UserPromptSubmit', blockable: true }, { id: 'pre', label: 'PreToolUse', blockable: true }, { id: 'tool', label: 'tool runs' }]}
+ *     steps={[
+ *       { run: 'blocked', label: 'Hook blocks', detail: '...', at: 'pre', token: 'Bash: git add x.tfvars', tone: 'block',
+ *         hook: { title: 'PreToolUse hook', text: 'exit 2' }, feedback: 'tfvars must never be committed' },
+ *     ]} />
+ *   <Timeline variant="lanes" title="Two sessions"
+ *     lanes={[{ id: 'a', label: 'Session A' }, { id: 'a2', label: 'Session A′' }]}
+ *     events={[{ lane: 'a', at: 2, kind: 'fork', to: 'a2', label: '/branch alt', tag: 'new session ID' }]}
+ *     steps={[{ label: 'Start', detail: '...' }, { label: 'Fork', detail: '...' }]} />
+ */
+import DiagramControls from './DiagramControls.astro';
+import { clamp, sentence, textWidth, type Tone } from './layout';
+
+/** lifecycle: one event on the lane, in order. */
+interface Marker {
+	id: string;
+	/** Drawn under the lane on up to two lines of about 18 characters. */
+	label: string;
+	/** A hook can block here: drawn as a shield. */
+	blockable?: boolean;
+	/** Only happens sometimes: drawn dashed. */
+	optional?: boolean;
+}
+/** lanes: one horizontal lane. */
+interface Lane {
+	id: string;
+	/** Up to about 19 characters. */
+	label: string;
+	/** Second line under the label, up to about 21 characters. */
+	sublabel?: string;
+	tone?: Tone;
+	/** Where the lane starts. Default 1, or the `at` of the fork/end event whose `to` names it. */
+	start?: number;
+	/** Where the lane ends. Default: the lane's `end` event, else it runs on. */
+	end?: number;
+}
+/** lanes: something on a lane, shown from step floor(at) on. */
+interface TimelineEvent {
+	/** Lane id. */
+	lane: string;
+	/** 1-based step, may be fractional (2.5 = halfway through step 2). */
+	at: number;
+	/**
+	 * marker: dot with a label. fork: dot, and a copy branches off to lane `to`.
+	 * end: the lane stops (with `to`, a fresh lane starts: dashed curve).
+	 * prompt: speech bubble, hidden again after its step unless `until` is set.
+	 * pass / block: green check / red cross with a label.
+	 * tick: small periodic tick, with an optional `jitter` whisker.
+	 * bar: stacked bar from `segments`. level: a point of a filled level (`value` 0 to 1).
+	 */
+	kind: 'marker' | 'fork' | 'end' | 'prompt' | 'pass' | 'block' | 'tick' | 'bar' | 'level';
+	/** Short text above the lane, wrapped to two lines in the space before the lane's next label. */
+	label?: string;
+	/** Extra sentence for the details list. */
+	detail?: string;
+	/** fork / end: id of the lane that starts here. */
+	to?: string;
+	/** Small pill: on the new lane for a fork ("new session ID"), after the mark otherwise ("resumable"). */
+	tag?: string;
+	tone?: Tone;
+	/** prompt: last step (1-based) that shows the bubble. Default: its own step. */
+	until?: number;
+	/** tick: whisker length after the tick, in steps (e.g. 0.15). */
+	jitter?: number;
+	/** bar: stacked from the bottom; heights share one scale across the figure. */
+	segments?: { value: number; tone: Tone; label?: string }[];
+	/** bar: draw a dot on top (e.g. output tokens). */
+	dot?: boolean;
+	/** level: fill from 0 to 1; consecutive level events of a lane are joined. */
+	value?: number;
+}
+/** lanes: the git history strip. */
+interface GitStrip {
+	/** Name of the base line. Default "main". */
+	main?: string;
+	/** Boxes laid out evenly left to right (two fit long paths; not aligned to time). */
+	branches: {
+		label: string;
+		/** Second text in the box, e.g. the branch name. */
+		sublabel?: string;
+		tone?: Tone;
+		/** Step at which the branch peels off. Default 1. */
+		at?: number;
+		/** Step at which the box fades. */
+		fadeAt?: number;
+		/** Red note under the box, shown from `fadeAt`. */
+		note?: string;
+	}[];
+}
+interface Step {
+	/** Accessible name of the step button and bold start of the details item. */
+	label: string;
+	/** Text for the details list. The drawn facts (token, hook, events) are appended automatically. */
+	detail: string;
+	/** lifecycle: run this step belongs to; consecutive steps with the same name form a run. */
+	run?: string;
+	/** lifecycle (required): marker id the token moves to. */
+	at?: string;
+	/** lifecycle: marker the token starts from. Default: where the run's previous step left it, else the first marker. */
+	from?: string;
+	/** lifecycle: text on the travelling token, e.g. "Bash: git add main.tf" (up to 60 characters). */
+	token?: string;
+	/** lifecycle: token state on arrival. Default neutral. */
+	tone?: 'neutral' | 'pass' | 'block';
+	/** lifecycle: hook box above the marker. Default tone: red when the step blocks, else accent. */
+	hook?: { title: string; text?: string; tone?: Tone };
+	/** lifecycle: bubble that flows back to the actor (up to two lines of about 38 characters). */
+	feedback?: string;
+	/** lifecycle: small chip that enters the actor's context, e.g. "+120 tokens of hook output". */
+	chip?: string;
+	/** lifecycle: marker id the token loops back to at the end of the step. */
+	loopTo?: string;
+	/** lifecycle: words on the loop-back arrow, also used in the details list. */
+	loopLabel?: string;
+	/** Either variant: lines shown in the side panel during this step. */
+	panel?: string[];
+}
+interface Props {
+	title: string;
+	variant: 'lifecycle' | 'lanes';
+	steps: Step[];
+	/** lifecycle: the events of the lane, in order (about 11 fit without scrolling). */
+	markers?: Marker[];
+	/** lifecycle: who receives feedback and chips. Default "Claude". */
+	actor?: string;
+	/** lanes: top to bottom. Put a forked lane right under its parent. */
+	lanes?: Lane[];
+	/** lanes: what happens on them. */
+	events?: TimelineEvent[];
+	/** lanes: git history strip above the lanes. */
+	git?: GitStrip;
+	/** Extra colour key, e.g. for bar segments. */
+	legend?: { tone: Tone; label: string }[];
+	/** Title of the panel that shows each step's `panel` lines. */
+	sidePanel?: { title: string };
+	/** Call-outs pinned to a step, shown under the drawing. */
+	notes?: { atStep: number; text: string; tone?: 'info' | 'warn' }[];
+	/** Tag above the drawing for made-up numbers. */
+	illustrative?: boolean;
+	stepMs?: number;
+}
+
+const {
+	title,
+	variant,
+	steps,
+	markers = [],
+	actor = 'Claude',
+	lanes = [],
+	events = [],
+	git,
+	legend = [],
+	sidePanel,
+	notes = [],
+	illustrative = false,
+	stepMs = 3200,
+} = Astro.props;
+
+function fail(msg: string): never {
+	throw new Error(`Timeline "${title}": ${msg}`);
+}
+const FS = 11;
+const tw = (text: string) => textWidth(text, FS) + 2;
+const monoW = (text: string) => text.length * 6.5;
+
+/** Like wrapText, but may also break after "/", "-", and "_" (paths, branch names). */
+function wrapAny(text: string, maxChars: number, maxLines = 2): string[] {
+	const parts = text.match(/[^\s/_-]+[/_-]*\s*|[/_-]+\s*|\s+/g) ?? [text];
+	const lines: string[] = [];
+	let line = '';
+	for (const part of parts) {
+		if (line && (line + part).trimEnd().length > maxChars) {
+			lines.push(line.trimEnd());
+			line = part.trimStart();
+		} else line += part;
+	}
+	if (line.trim()) lines.push(line.trimEnd());
+	const out = lines.slice(0, maxLines).map((l) => (l.length > maxChars ? `${l.slice(0, maxChars - 1)}…` : l));
+	if (lines.length > maxLines) {
+		const l = out[maxLines - 1];
+		out[maxLines - 1] = `${l.length >= maxChars ? l.slice(0, maxChars - 1) : l}…`;
+	}
+	return out;
+}
+const boxW = (lines: string[]) => Math.max(...lines.map(tw));
+
+const BASE_W = 680;
+const n = steps.length;
+
+/* ---------- lifecycle ---------- */
+
+const runs: { name: string; first: number; last: number }[] = [];
+if (variant === 'lifecycle') {
+	steps.forEach((s, i) => {
+		const prev = runs[runs.length - 1];
+		if (!s.run) return;
+		if (prev && prev.name === s.run && prev.last === i - 1) prev.last = i;
+		else runs.push({ name: s.run, first: i, last: i });
+	});
+}
+const runOf = (i: number) => runs.findIndex((r) => i >= r.first && i <= r.last);
+
+const LX = 46;
+const lifeW = Math.max(BASE_W, LX * 2 + (markers.length - 1) * 58);
+const gap = markers.length > 1 ? (lifeW - LX * 2) / (markers.length - 1) : lifeW;
+const LY = 184;
+const staggered = markers.some((m) => tw(m.label) > gap - 6);
+const markerChars = Math.max(8, Math.floor((gap * (staggered ? 2 : 1) - 4) / (FS * 0.56)));
+const marks = markers.map((m, i) => ({
+	...m,
+	x: LX + (markers.length > 1 ? gap * i : 0),
+	lines: wrapAny(m.label, Math.min(18, markerChars), 2),
+	low: staggered && i % 2 === 1,
+	step: steps.findIndex((s) => s.at === m.id),
+}));
+const markX = (id: string): number => {
+	const m = marks.find((k) => k.id === id);
+	if (!m) fail(`unknown marker "${id}"`);
+	return m!.x;
+};
+const lifeH = LY + (staggered ? 72 : 46);
+
+const HOOK_BOTTOM = 118;
+const actorW = Math.max(64, tw(actor) + 24);
+const life =
+	variant === 'lifecycle'
+		? steps.map((s, i) => {
+				if (!s.at) fail(`lifecycle step ${i + 1} needs "at"`);
+				const x = markX(s.at!);
+				const prev = steps[i - 1];
+				const fromX = s.from
+					? markX(s.from)
+					: prev && prev.run === s.run
+						? markX(prev.loopTo ?? prev.at!)
+						: marks[0].x;
+				const tone = s.tone ?? 'neutral';
+				const token = s.token && s.token.length > 60 ? `${s.token.slice(0, 59)}…` : s.token;
+				const pillW = token ? monoW(token) + 22 : 0;
+				const hookTone: Tone = s.hook?.tone ?? (tone === 'block' ? 'red' : 'accent');
+				const hookText = s.hook?.text ? wrapAny(s.hook.text, 36, 2) : [];
+				const hookW = s.hook ? Math.max(tw(s.hook.title) * 1.08, ...hookText.map(monoW)) + 20 : 0;
+				const hookH = s.hook ? 24 + hookText.length * 14 : 0;
+				const hookX = clamp(x, hookW / 2 + 2, lifeW - hookW / 2 - 2);
+				const bubLines = s.feedback ? wrapAny(s.feedback, 38, 2) : [];
+				const bubW = bubLines.length ? boxW(bubLines) + 20 : 0;
+				const bubX = 4 + actorW + 18;
+				const chipW = s.chip ? tw(s.chip) + 20 : 0;
+				const chipX = bubW ? bubX + bubW + 10 : bubX;
+				const linkX = bubW ? bubX + bubW / 2 : chipX + chipW / 2;
+				const loopX = s.loopTo ? markX(s.loopTo) : null;
+				return { ...s, i, x, fromX, tone, token, pillW, hookTone, hookText, hookW, hookH, hookX, bubLines, bubW, bubX, chipW, chipX, linkX, loopX };
+			})
+		: [];
+const shield = (x: number, y: number, r = 11) =>
+	`M ${x} ${y - r} l ${r * 0.9} ${r * 0.35} v ${r * 0.6} c 0 ${r * 0.6} ${-r * 0.5} ${r * 0.95} ${-r * 0.9} ${r * 1.15} c ${-r * 0.4} ${-r * 0.2} ${-r * 0.9} ${-r * 0.55} ${-r * 0.9} ${-r * 1.15} v ${-r * 0.6} Z`;
+
+/* ---------- lanes ---------- */
+
+const gutter = 136;
+const colW = Math.max(64, (BASE_W - gutter - 8) / n);
+const lanesW = gutter + colW * n + 8;
+const tx = (at: number) => gutter + (at - 1) * colW + 8;
+const stepOf = (at: number) => clamp(Math.floor(at), 1, n) - 1;
+if (variant === 'lanes') {
+	const ids = new Set(lanes.map((l) => l.id));
+	for (const e of events) {
+		if (!ids.has(e.lane)) fail(`unknown lane "${e.lane}"`);
+		if (e.to && !ids.has(e.to)) fail(`unknown lane "${e.to}"`);
+	}
+}
+const gitH = git ? (git.branches.some((b) => b.note) ? 110 : 92) : 0;
+const total = (e: TimelineEvent) => (e.segments ?? []).reduce((a, s) => a + s.value, 0);
+const barMax = Math.max(1, ...events.map(total));
+const BAR_H = 52;
+let laneTop = gitH;
+const rows = lanes.map((l) => {
+	const own = events.filter((e) => e.lane === l.id);
+	const origin = events.find((e) => e.to === l.id);
+	const tall = own.some((e) => e.kind === 'bar' || e.kind === 'level');
+	const labelled = own.some((e) => e.label);
+	const y = laneTop + (tall ? BAR_H + (labelled ? 30 : 8) : 42);
+	laneTop = y + 24;
+	const start = l.start ?? origin?.at ?? 1;
+	const end = l.end ?? own.find((e) => e.kind === 'end')?.at ?? n + 1;
+	return {
+		...l,
+		tone: l.tone ?? ('accent' as Tone),
+		y,
+		start,
+		end,
+		x1: tx(start) + (origin ? 28 : 0),
+		x2: end > n && Math.floor(end) > n ? lanesW - 4 : tx(end),
+	};
+});
+const lanesH = laneTop + 4;
+const rowOf = (id: string) => rows.find((r) => r.id === id)!;
+const evs =
+	variant === 'lanes'
+		? events.map((e) => {
+				const row = rowOf(e.lane);
+				const x = tx(e.at);
+				const next = Math.min(
+					...events.filter((o) => o.lane === e.lane && o.label && o.at > e.at).map((o) => o.at),
+					Infinity,
+				);
+				const limit = (next === Infinity ? lanesW - 4 : tx(next) - 8) - x;
+				const bubble = e.kind === 'prompt';
+				const lines = e.label ? wrapAny(e.label, Math.max(8, Math.floor((limit - (bubble ? 10 : 0)) / (FS * 0.56))), 2) : [];
+				let acc = 0;
+				const segs = (e.segments ?? []).map((s) => {
+					const h = (s.value / barMax) * BAR_H;
+					acc += h;
+					return { ...s, h, y: row.y - acc };
+				});
+				const base = row.y - (e.kind === 'bar' ? acc + (e.dot ? 12 : 0) : e.kind === 'tick' ? 8 : 9);
+				const tone: Tone =
+					e.tone ?? (e.kind === 'pass' ? 'green' : e.kind === 'block' ? 'red' : bubble ? 'amber' : row.tone);
+				const step = stepOf(e.at);
+				return {
+					...e,
+					row,
+					x,
+					lines,
+					segs,
+					base,
+					tone,
+					step,
+					dest: e.to ? rowOf(e.to) : undefined,
+					untilStep: (e.until ?? step + 1) - 1,
+				};
+			})
+		: [];
+const levels = rows.flatMap((r) => {
+	const pts = events.filter((e) => e.lane === r.id && e.kind === 'level').sort((a, b) => a.at - b.at);
+	return pts.slice(0, -1).map((p, i) => {
+		const q = pts[i + 1];
+		const py = r.y - (p.value ?? 0) * BAR_H;
+		const qy = r.y - (q.value ?? 0) * BAR_H;
+		return { tone: r.tone, step: stepOf(p.at), points: `${tx(p.at)},${r.y} ${tx(p.at)},${py} ${tx(q.at)},${qy} ${tx(q.at)},${r.y}` };
+	});
+});
+const gitBoxes = (git?.branches ?? []).map((b, i, all) => {
+	const slot = (lanesW - gutter - 4) / all.length;
+	const x = gutter + slot * i + 22;
+	const w = slot - 30;
+	const chars = Math.floor((w - 10) / (FS * 0.54));
+	return {
+		...b,
+		x,
+		w,
+		lines: [
+			...wrapAny(b.label, chars, b.sublabel ? 1 : 2).map((text) => ({ text, sub: false })),
+			...(b.sublabel ? wrapAny(b.sublabel, chars, 1).map((text) => ({ text, sub: true })) : []),
+		],
+		tone: b.tone ?? ('accent' as Tone),
+		from: (b.at ?? 1) - 1,
+		fade: b.fadeAt ? b.fadeAt - 1 : null,
+		noteLine: b.note ? wrapAny(b.note, chars + 2, 1)[0] : undefined,
+	};
+});
+
+const W = variant === 'lifecycle' ? lifeW : lanesW;
+const H = variant === 'lifecycle' ? lifeH : lanesH;
+const laneName = (id: string) => lanes.find((l) => l.id === id)?.label ?? id;
+const markerName = (id: string) => markers.find((m) => m.id === id)?.label ?? id;
+const toneWord = { neutral: '', pass: ' (passes)', block: ' (blocked)' };
+---
+
+<figure
+	class={`diagram timeline tl-${variant} not-content`}
+	data-step-ms={stepMs}
+	data-count={n}
+	data-w={W}
+	data-x0={variant === 'lanes' ? tx(1) : 0}
+	data-col={variant === 'lanes' ? colW : 0}
+	data-runs={JSON.stringify(runs)}
+	data-life={JSON.stringify(life.map(({ x, fromX, loopX, pillW, tone, bubW, chipW, linkX }) => ({ x, fromX, loopX, pillW, tone, linkX: bubW || chipW ? linkX : null })))}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	{illustrative && <span class="diagram-tag">Illustrative numbers</span>}
+	{
+		runs.length > 0 && (
+			<div class="tl-runs" role="group" aria-label="Jump to run">
+				{runs.map((r, i) => (
+					<button type="button" data-step={r.first} data-run={i}>
+						Run {i + 1}: {r.name}
+					</button>
+				))}
+			</div>
+		)
+	}
+	<div class="tl-scroll" role="region" aria-label={`${title} (drawing)`} tabindex="0">
+		<svg viewBox={`0 0 ${W} ${H}`} style={`min-width: ${Math.round(W * 0.92)}px`} role="group" aria-label={title}>
+			{
+				variant === 'lifecycle' && (
+					<>
+						<g class="tl-actor">
+							<rect x="4" y="6" width={actorW} height="34" rx="8" />
+							<text x={4 + actorW / 2} y="23" text-anchor="middle" dominant-baseline="central">
+								{actor}
+							</text>
+						</g>
+						<line class="tl-line" x1="16" y1={LY} x2={W - 16} y2={LY} />
+						{marks.map((m) => (
+							<g
+								class:list={['tl-marker', { blockable: m.blockable, optional: m.optional }]}
+								data-marker={m.x}
+								data-step={m.step >= 0 ? m.step : undefined}
+								role={m.step >= 0 ? 'button' : undefined}
+								tabindex={m.step >= 0 ? 0 : undefined}
+								aria-label={m.step >= 0 ? `${m.label}${m.blockable ? ', can block' : ''}: go to step ${m.step + 1}` : undefined}
+							>
+								{m.low && <line class="tl-leader" x1={m.x} y1={LY + 13} x2={m.x} y2={LY + 41} />}
+								{m.blockable ? (
+									<path class="tl-mark" d={shield(m.x, LY)} />
+								) : (
+									<circle class="tl-mark" cx={m.x} cy={LY} r="7" />
+								)}
+								{m.lines.map((line, j) => (
+									<text class="tl-label" x={m.x} y={LY + (m.low ? 52 : 26) + j * 13} text-anchor="middle">
+										{line}
+									</text>
+								))}
+							</g>
+						))}
+						{life.map((s) => (
+							<g class="tl-step" data-s={s.i}>
+								{s.hook && (
+									<g class={`tl-hook tone-${s.hookTone}`}>
+										<line class="tl-stem" x1={s.x} y1={HOOK_BOTTOM} x2={s.x} y2={LY - 12} />
+										<rect x={s.hookX - s.hookW / 2} y={HOOK_BOTTOM - s.hookH} width={s.hookW} height={s.hookH} rx="6" />
+										<text class="tl-hook-title" x={s.hookX} y={HOOK_BOTTOM - s.hookH + 16} text-anchor="middle">
+											{s.hook.title}
+										</text>
+										{s.hookText.map((line, j) => (
+											<text class="tl-mono" x={s.hookX} y={HOOK_BOTTOM - s.hookH + 31 + j * 14} text-anchor="middle">
+												{line}
+											</text>
+										))}
+									</g>
+								)}
+								{s.loopX !== null && (
+									<g class="tl-loop tone-amber">
+										<path d={`M ${s.x} ${LY - 13} v -8 H ${s.loopX} v 4`} />
+										<polygon points={`${s.loopX - 5},${LY - 19} ${s.loopX + 5},${LY - 19} ${s.loopX},${LY - 12}`} />
+										{s.loopLabel && (
+											<text x={(s.x + s.loopX) / 2} y={LY - 26} text-anchor="middle">
+												{s.loopLabel}
+											</text>
+										)}
+									</g>
+								)}
+								{(s.bubW > 0 || s.chipW > 0) && (
+									<g class={`tl-link tone-${s.bubW ? s.hookTone : 'purple'}`}>
+										<path d={`M ${s.hookX} ${s.hook ? HOOK_BOTTOM - s.hookH : 124} V 53 H ${s.linkX} V 42`} />
+									</g>
+								)}
+								{s.bubW > 0 && (
+									<g class={`tl-bubble tone-${s.hookTone}`} data-dx={s.hookX - (s.bubX + s.bubW / 2)}>
+										<polygon points={`${s.bubX + 1},16 ${s.bubX - 13},23 ${s.bubX + 1},30`} />
+										<rect
+											x={s.bubX}
+											y={s.bubLines.length > 1 ? 4 : 10}
+											width={s.bubW}
+											height={s.bubLines.length > 1 ? 38 : 26}
+											rx="8"
+										/>
+										{s.bubLines.map((line, j) => (
+											<text x={s.bubX + 10} y={23 + (j - (s.bubLines.length - 1) / 2) * 14} dominant-baseline="central">
+												{line}
+											</text>
+										))}
+									</g>
+								)}
+								{s.chipW > 0 && (
+									<g class="tl-bubble tl-chip tone-purple" data-dx={s.hookX - (s.chipX + s.chipW / 2)}>
+										{!s.bubW && <polygon points={`${s.chipX + 2},17 ${s.chipX - 13},23 ${s.chipX + 2},29`} />}
+										<rect x={s.chipX} y="12" width={s.chipW} height="22" rx="11" />
+										<text x={s.chipX + s.chipW / 2} y="23" text-anchor="middle" dominant-baseline="central">
+											{s.chip}
+										</text>
+									</g>
+								)}
+								{s.token && (
+									<g class="tl-pill">
+										<rect x={-s.pillW / 2} y="126" width={s.pillW} height="24" rx="12" />
+										<text class="tl-mono" x="0" y="138" text-anchor="middle" dominant-baseline="central">
+											{s.token}
+										</text>
+									</g>
+								)}
+							</g>
+						))}
+						<g class="tl-token">
+							<circle r="9" cx="0" cy={LY} />
+							<text x="0" y={LY} text-anchor="middle" dominant-baseline="central" />
+						</g>
+					</>
+				)
+			}
+			{
+				variant === 'lanes' && (
+					<>
+						{steps.map((_, i) => (
+							<line class="tl-grid" x1={tx(i + 1)} y1={gitH + 4} x2={tx(i + 1)} y2={H - 4} />
+						))}
+						{git && (
+							<g class="tl-git">
+								<text class="tl-lane-label" x="4" y="16" dominant-baseline="central">
+									{git.main ?? 'main'}
+								</text>
+								<line class="tl-line" x1={gutter} y1="16" x2={W - 6} y2="16" />
+								{gitBoxes.map((b) => (
+									<g class={`tl-branch tone-${b.tone}`} data-from={b.from} data-fade={b.fade ?? ''}>
+										<circle class="tl-commit" cx={b.x - 14} cy="16" r="5" />
+										<g class="tl-box">
+											<path d={`M ${b.x - 14} 21 V 50 Q ${b.x - 14} 56 ${b.x - 8} 56 H ${b.x}`} />
+											<rect x={b.x} y="36" width={b.w} height="40" rx="6" />
+											{b.lines.map((line, j) => (
+												<text class:list={{ 'tl-sub': line.sub }} x={b.x + 7} y={56 + (j - (b.lines.length - 1) / 2) * 15} dominant-baseline="central">
+													{line.text}
+												</text>
+											))}
+										</g>
+										{b.noteLine && (
+											<text class="tl-git-note" x={b.x} y="91">
+												{b.noteLine}
+											</text>
+										)}
+									</g>
+								))}
+							</g>
+						)}
+						{rows.map((r) => (
+							<g
+								class={`tl-lane tone-${r.tone}`}
+								data-start={stepOf(r.start)}
+								data-x1={r.x1}
+								data-x2={r.x2}
+								data-ended={Math.floor(r.end) > n ? '' : stepOf(r.end)}
+							>
+								<line class="tl-run" x1={r.x1} y1={r.y} x2={r.x1} y2={r.y} />
+							</g>
+						))}
+						{levels.map((l) => (
+							<polygon class={`tl-level tl-timed tone-${l.tone}`} data-from={l.step} points={l.points} />
+						))}
+						{evs.map((e) => {
+							if (e.kind === 'level' && !e.label) return null;
+							const key = !['tick', 'bar', 'level'].includes(e.kind);
+							const forked = e.kind === 'fork' && e.dest;
+							const tagX = forked ? e.x + 36 : e.x + 12;
+							const tagY = forked ? e.dest!.y - 24 : e.kind === 'end' ? e.row.y - 9 : e.row.y + 6;
+							const tagW = e.tag ? tw(e.tag) + 14 : 0;
+							const bubW = e.lines.length ? boxW(e.lines) + 14 : 0;
+							const bubH = e.lines.length * 13 + 8;
+							return (
+								<g
+									class={`tl-event tl-timed kind-${e.kind} tone-${e.tone}`}
+									data-step={e.step}
+									data-from={e.step}
+									data-until={e.kind === 'prompt' ? e.untilStep : ''}
+									role={key ? 'button' : undefined}
+									tabindex={key ? 0 : undefined}
+									aria-label={key ? `${laneName(e.lane)}: ${e.label ?? e.kind}, go to step ${e.step + 1}` : undefined}
+								>
+									{e.dest && (
+										<path class={`tl-fork tone-${e.dest.tone}`} d={`M ${e.x} ${e.row.y} Q ${e.x} ${e.dest.y} ${e.x + 28} ${e.dest.y}`} />
+									)}
+									{e.kind === 'tick' && <line class="tl-tick" x1={e.x} y1={e.row.y - 7} x2={e.x} y2={e.row.y + 7} />}
+									{e.kind === 'tick' && e.jitter && (
+										<path class="tl-whisker" d={`M ${e.x} ${e.row.y + 11} h ${e.jitter * colW} m 0 -3 v 6`} />
+									)}
+									{e.segs.map((s) => (
+										<rect class={`tl-seg tone-${s.tone}`} x={e.x - 5} y={s.y} width="10" height={s.h}>
+											{s.label && <title>{s.label}</title>}
+										</rect>
+									))}
+									{e.dot && <circle class="tl-dot" cx={e.x} cy={e.base + 6} r="3" />}
+									{['marker', 'fork', 'prompt'].includes(e.kind) && <circle class="tl-dot" cx={e.x} cy={e.row.y} r="5" />}
+									{e.kind === 'end' && <rect class="tl-dot" x={e.x - 5} y={e.row.y - 5} width="10" height="10" />}
+									{(e.kind === 'pass' || e.kind === 'block') && (
+										<>
+											<circle class="tl-dot" cx={e.x} cy={e.row.y} r="7" />
+											<path
+												class="tl-glyph"
+												d={e.kind === 'pass' ? `M ${e.x - 3} ${e.row.y} l 2 3 l 4 -6` : `M ${e.x - 3} ${e.row.y - 3} l 6 6 m 0 -6 l -6 6`}
+											/>
+										</>
+									)}
+									{e.kind === 'prompt' ? (
+										<g class="tl-prompt">
+											<polygon points={`${e.x - 1},${e.row.y - 12} ${e.x + 9},${e.row.y - 12} ${e.x + 1},${e.row.y - 5}`} />
+											<rect x={e.x - 4} y={e.row.y - 11 - bubH} width={bubW} height={bubH} rx="6" />
+											{e.lines.map((line, j) => (
+												<text x={e.x + 3} y={e.row.y - bubH + 2 + j * 13}>
+													{line}
+												</text>
+											))}
+										</g>
+									) : (
+										e.lines.map((line, j) => (
+											<text class="tl-label" x={e.x - 4} y={e.base - 2 - (e.lines.length - 1 - j) * 13}>
+												{line}
+											</text>
+										))
+									)}
+									{e.tag && (
+										<g class={`tl-tag tone-${forked ? e.dest!.tone : e.tone}`}>
+											<rect x={tagX} y={tagY} width={tagW} height="17" rx="8.5" />
+											<text x={tagX + tagW / 2} y={tagY + 8.5} text-anchor="middle" dominant-baseline="central">
+												{e.tag}
+											</text>
+										</g>
+									)}
+								</g>
+							);
+						})}
+						<line class="tl-playhead" x1="0" y1={gitH} x2="0" y2={H - 2} />
+						{/* Drawn last and moved with the scroll position, so lane names stay visible on phones. */}
+						<g class="tl-gutter">
+							<rect x="0" y={gitH} width={gutter - 14} height={H - gitH} />
+							{rows.map((r) => (
+								<g class="tl-lane-name">
+									<text class="tl-lane-label" x="4" y={r.sublabel ? r.y - 8 : r.y} dominant-baseline="central">
+										{wrapAny(r.label, 19, 1)[0]}
+									</text>
+									{r.sublabel && (
+										<text class="tl-sub" x="4" y={r.y + 7} dominant-baseline="central">
+											{wrapAny(r.sublabel, 21, 1)[0]}
+										</text>
+									)}
+								</g>
+							))}
+						</g>
+					</>
+				)
+			}
+		</svg>
+	</div>
+	{
+		(markers.some((m) => m.blockable || m.optional) || legend.length > 0) && (
+			<ul class="tl-legend" aria-label="Key">
+				{markers.some((m) => m.blockable) && (
+					<li>
+						<svg class="tl-key" viewBox="0 0 24 24" aria-hidden="true">
+							<path class="tl-key-shield" d={shield(12, 11, 9)} />
+						</svg>
+						can block here
+					</li>
+				)}
+				{markers.some((m) => m.optional) && (
+					<li>
+						<svg class="tl-key" viewBox="0 0 24 24" aria-hidden="true">
+							<circle class="tl-key-optional" cx="12" cy="12" r="7" />
+						</svg>
+						only sometimes
+					</li>
+				)}
+				{legend.map((k) => (
+					<li class={`tone-${k.tone}`}>
+						<span class="tl-swatch" />
+						{k.label}
+					</li>
+				))}
+			</ul>
+		)
+	}
+	{
+		sidePanel && (
+			<div class="tl-panel" aria-hidden="true">
+				<p class="tl-panel-title">{sidePanel.title}</p>
+				<div class="tl-panel-states">
+					{steps.map((s, i) => (
+						<ul class="tl-panel-state" data-note-step={i}>
+							{(s.panel ?? []).map((line) => (
+								<li>{line}</li>
+							))}
+						</ul>
+					))}
+				</div>
+			</div>
+		)
+	}
+	{
+		notes.length > 0 && (
+			<div class="diagram-notes" aria-hidden="true">
+				{notes.map((note) => (
+					<p class={`diagram-note note-${note.tone ?? 'info'}`} data-note-step={note.atStep - 1}>
+						{note.text}
+					</p>
+				))}
+			</div>
+		)
+	}
+	<DiagramControls labels={steps.map((s, i) => (runOf(i) >= 0 ? `${runs[runOf(i)].name}, ${s.label}` : s.label))} />
+	<ol class="diagram-details">
+		{
+			steps.map((s, i) => (
+				<li>
+					{runOf(i) >= 0 && (
+						<em>
+							Run {runOf(i) + 1} ({runs[runOf(i)].name}):{' '}
+						</em>
+					)}
+					<strong>{sentence(s.label)}</strong> {s.detail}
+					{variant === 'lifecycle' && (
+						<span>
+							{' '}
+							At {markerName(s.at!)}
+							{s.token && `: ${s.token}`}
+							{toneWord[s.tone ?? 'neutral']}.
+							{s.hook && ` ${s.hook.title}${s.hook.text ? `: ${s.hook.text}` : ''}.`}
+							{s.feedback && ` Back to ${actor}: “${s.feedback}”.`}
+							{s.chip && ` Into context: ${sentence(s.chip)}`}
+							{s.loopTo && ` Loops back to ${markerName(s.loopTo)}${s.loopLabel ? ` (${s.loopLabel})` : ''}.`}
+						</span>
+					)}
+					{variant === 'lanes' && (
+						<span>
+							{gitBoxes
+								.filter((b) => b.from === i)
+								.map((b) => ` ${b.label}${b.sublabel ? ` (${b.sublabel})` : ''} branches off ${git?.main ?? 'main'}.`)}
+							{evs
+								.filter((e) => e.step === i && (e.label || e.tag || e.detail || e.segments))
+								.map((e) => {
+									const segs = (e.segments ?? []).flatMap((g) => (g.label ? [g.label] : []));
+									return ` ${laneName(e.lane)}: ${e.label ?? e.kind}${e.tag ? ` (${e.tag})` : ''}${e.to ? `, starts ${laneName(e.to)}` : ''}${segs.length ? `, ${segs.join(', ')}` : ''}.${e.detail ? ` ${sentence(e.detail)}` : ''}`;
+								})}
+							{gitBoxes
+								.filter((b) => b.fade === i)
+								.map((b) => ` ${b.label} is removed${b.note ? `: ${b.note}` : ''}.`)}
+						</span>
+					)}
+					{sidePanel && s.panel && ` ${sidePanel.title}: ${s.panel.join('; ')}.`}
+					{notes.filter((note) => note.atStep - 1 === i).map((note) => ` Note: ${note.text}`)}
+				</li>
+			))
+		}
+	</ol>
+</figure>
+
+<script>
+	import { createStepPlayer, prefersReducedMotion } from './stepPlayer';
+
+	const ramp = (p: number, a: number, b: number) => Math.min(1, Math.max(0, (p - a) / (b - a)));
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.timeline')) {
+		const W = Number(fig.dataset.w);
+		const count = Number(fig.dataset.count);
+		const scroller = fig.querySelector<HTMLElement>('.tl-scroll')!;
+		const noteEls = [...fig.querySelectorAll<HTMLElement>('[data-note-step]')];
+		const still = prefersReducedMotion();
+		let cur = 0;
+
+		// Keep the active step in view when the drawing is wider than the figure.
+		const follow = (x: number) => {
+			const { scrollWidth, clientWidth } = scroller;
+			if (scrollWidth <= clientWidth) return;
+			scroller.scrollTo({ left: (x / W) * scrollWidth - clientWidth / 2, behavior: still ? 'auto' : 'smooth' });
+		};
+		const showNotes = (step: number) =>
+			noteEls.forEach((el) => el.classList.toggle('active', Number(el.dataset.noteStep) === step));
+
+		if (fig.classList.contains('tl-lifecycle')) {
+			const life = JSON.parse(fig.dataset.life!) as {
+				x: number;
+				fromX: number;
+				loopX: number | null;
+				pillW: number;
+				tone: string;
+				linkX: number | null;
+			}[];
+			const runs = JSON.parse(fig.dataset.runs!) as { first: number; last: number }[];
+			const runEls = [...fig.querySelectorAll<HTMLElement>('[data-run]')];
+			const marks = [...fig.querySelectorAll<SVGGElement>('.tl-marker')];
+			const token = fig.querySelector<SVGGElement>('.tl-token')!;
+			const glyph = token.querySelector('text')!;
+			const layers = [...fig.querySelectorAll<SVGGElement>('.tl-step')].map((el) => ({
+				el,
+				pill: el.querySelector<SVGGElement>('.tl-pill'),
+				hook: el.querySelector<SVGGElement>('.tl-hook'),
+				link: el.querySelector<SVGGElement>('.tl-link'),
+				loop: el.querySelector<SVGGElement>('.tl-loop'),
+				bubbles: [...el.querySelectorAll<SVGGElement>('.tl-bubble')],
+			}));
+			let panned = -1;
+			const show = (el: Element | null, on: boolean) => el?.classList.toggle('show', on);
+
+			createStepPlayer(fig, {
+				count,
+				onStep: (step) => {
+					cur = step;
+					panned = -1;
+					layers.forEach((l, i) => l.el.classList.toggle('current', i === step));
+					marks.forEach((m) => m.classList.toggle('here', Number(m.dataset.marker) === life[step].x));
+					runEls.forEach((el, i) => {
+						const on = step >= runs[i].first && step <= runs[i].last;
+						el.classList.toggle('current', on);
+						el.setAttribute('aria-pressed', String(on));
+					});
+					showNotes(step);
+					follow(life[step].x);
+				},
+				onFrame: (t, playing) => {
+					const s = life[cur];
+					const l = layers[cur];
+					const moving = playing && !still;
+					const p = moving ? t - Math.floor(t) : 1;
+					const go = ramp(p, 0, 0.35);
+					// When paused, the token rests at the marker next to its hook box.
+					const back = moving && s.loopX !== null ? ramp(p, 0.75, 0.98) : 0;
+					const x = s.fromX + (s.x - s.fromX) * go + ((s.loopX ?? s.x) - s.x) * back;
+					const arrived = go === 1 && back === 0;
+					const tone = arrived ? s.tone : 'neutral';
+					token.setAttribute('transform', `translate(${x} 0)`);
+					token.dataset.tone = tone;
+					const mark = tone === 'block' ? '✕' : tone === 'pass' ? '✓' : '';
+					if (glyph.textContent !== mark) glyph.textContent = mark;
+					if (l.pill) {
+						const half = s.pillW / 2 + 2;
+						l.pill.setAttribute('transform', `translate(${Math.min(W - half, Math.max(half, x))} 0)`);
+						l.pill.dataset.tone = tone;
+					}
+					show(l.hook, arrived);
+					show(l.loop, p >= 0.6);
+					const fly = ramp(p, 0.42, 0.65);
+					show(l.link, fly > 0);
+					if (moving && fly > 0 && s.linkX !== null && panned !== cur) {
+						panned = cur;
+						follow(s.linkX);
+					}
+					for (const b of l.bubbles) {
+						show(b, fly > 0);
+						b.setAttribute('transform', `translate(${Number(b.dataset.dx) * (1 - fly)} ${60 * (1 - fly)})`);
+					}
+				},
+			});
+		} else {
+			const x0 = Number(fig.dataset.x0);
+			const col = Number(fig.dataset.col);
+			const lanes = [...fig.querySelectorAll<SVGGElement>('.tl-lane')].map((el) => ({
+				el,
+				line: el.querySelector<SVGLineElement>('.tl-run')!,
+				x1: Number(el.dataset.x1),
+				x2: Number(el.dataset.x2),
+				start: Number(el.dataset.start),
+				ended: el.dataset.ended === '' ? Infinity : Number(el.dataset.ended),
+			}));
+			const names = [...fig.querySelectorAll<SVGGElement>('.tl-lane-name')];
+			const gutter = fig.querySelector<SVGGElement>('.tl-gutter')!;
+			scroller.addEventListener('scroll', () => {
+				const dx = (scroller.scrollLeft / scroller.scrollWidth) * W;
+				gutter.setAttribute('transform', `translate(${dx} 0)`);
+			});
+			const timed = [...fig.querySelectorAll<SVGElement>('.tl-timed')];
+			const branches = [...fig.querySelectorAll<SVGGElement>('.tl-branch')];
+			const head = fig.querySelector<SVGLineElement>('.tl-playhead')!;
+
+			createStepPlayer(fig, {
+				count,
+				onStep: (step) => {
+					cur = step;
+					lanes.forEach((l, i) => {
+						for (const el of [l.el, names[i]]) {
+							el.classList.toggle('future', step < l.start);
+							el.classList.toggle('ended', step > l.ended);
+						}
+					});
+					timed.forEach((el) => {
+						const until = el.dataset.until ? Number(el.dataset.until) : Infinity;
+						el.classList.toggle('hidden', step < Number(el.dataset.from) || step > until);
+					});
+					branches.forEach((el) => {
+						el.classList.toggle('hidden', step < Number(el.dataset.from));
+						el.classList.toggle('faded', el.dataset.fade !== '' && step >= Number(el.dataset.fade));
+					});
+					showNotes(step);
+					follow(x0 + (step + 0.5) * col);
+				},
+				onFrame: (t, playing) => {
+					const p = playing && !still ? t - Math.floor(t) : 1;
+					const x = Math.min(W - 4, x0 + (cur + p) * col - 6);
+					head.setAttribute('x1', String(x));
+					head.setAttribute('x2', String(x));
+					for (const l of lanes) {
+						// A lane whose step has not come yet stays empty.
+						const to = cur < l.start ? l.x1 : Math.max(l.x1, Math.min(l.x2, x));
+						l.line.setAttribute('x2', String(to));
+						l.line.style.visibility = to > l.x1 ? 'visible' : 'hidden';
+					}
+				},
+			});
+		}
+	}
+</script>

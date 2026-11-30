@@ -1,0 +1,350 @@
+---
+title: Sessions and worktrees
+description: Name, resume, and branch sessions, and run parallel sessions safely in isolated git worktrees.
+sidebar:
+  order: 6
+---
+
+import Timeline from '../../../../components/diagrams/Timeline.astro';
+
+**Time:** about 90 minutes · **Prerequisites:** [Subagents](../subagents/)
+
+A session is a saved conversation. A worktree is a separate set of files. Keeping the two ideas apart tells you what comes back when you resume, what a branch copies, and what two parallel sessions can still collide on.
+
+## Objectives
+
+By the end you can:
+
+1. Resume, name, and branch sessions, and say what a resume restores and what it doesn't.
+2. Start isolated sessions with `--worktree`, carry gitignored files with `.worktreeinclude`, and clean up.
+3. Isolate subagents in worktrees, and know what worktrees still share.
+
+## Three sessions, two worktrees
+
+The strip at the top is git: `main`, with one worktree per task peeling off. The lanes below are sessions. Sessions A and B each work in a worktree, and session C works in the main checkout. Follow what happens to the conversation and what happens to the files; they are not the same thing.
+
+<Timeline
+	title="Parallel sessions: conversations and files"
+	variant="lanes"
+	git={{
+		branches: [
+			{ label: '.claude/worktrees/incremental-orders', sublabel: 'worktree-incremental-orders', tone: 'blue' },
+			{ label: '.claude/worktrees/dag-retries', sublabel: 'worktree-dag-retries', tone: 'amber', fadeAt: 5, note: 'gitignored files removed too' },
+		],
+	}}
+	lanes={[
+		{ id: 'a', label: 'Session A', sublabel: 'in worktree 1', tone: 'blue' },
+		{ id: 'a2', label: 'Session A′', sublabel: 'a copy of A', tone: 'purple' },
+		{ id: 'b', label: 'Session B', sublabel: 'in worktree 2', tone: 'amber' },
+		{ id: 'c', label: 'Session C', sublabel: 'main checkout', tone: 'green' },
+		{ id: 'c2', label: 'New session', sublabel: 'empty context', tone: 'green' },
+	]}
+	events={[
+		{ lane: 'a', at: 1, kind: 'marker', label: 'claude -w' },
+		{ lane: 'b', at: 1, kind: 'marker', label: 'claude -w' },
+		{ lane: 'c', at: 1, kind: 'marker', label: 'claude' },
+		{ lane: 'a', at: 2, kind: 'fork', to: 'a2', label: '/branch try-merge-strategy', tag: 'new session ID' },
+		{ lane: 'c', at: 3, kind: 'end', to: 'c2', label: '/clear', tag: 'resumable' },
+		{ lane: 'b', at: 4, kind: 'prompt', label: 'keep or remove?', until: 5 },
+		{ lane: 'b', at: 5.3, kind: 'end', label: 'remove' },
+		{ lane: 'a', at: 6, kind: 'marker', label: '/resume A', tag: 'same ID' },
+	]}
+	steps={[
+		{ label: 'Three sessions start', detail: 'claude -w incremental-orders and claude -w dag-retries each create a worktree directory on its own branch. Session C uses the main checkout.' },
+		{ label: 'A branches', detail: 'The conversation so far is copied into A′ under a new session ID, and that terminal switches to A′. The saved conversation A is left intact. Both conversations are still about the same worktree: /branch copies history, not files.' },
+		{ label: 'C clears', detail: 'A new session starts with an empty context. The old conversation stays saved and can be resumed.' },
+		{ label: 'B exits', detail: 'Worktree 2 holds work (changed or untracked files, or new commits), so Claude Code asks whether to keep or remove it.' },
+		{ label: 'B removes', detail: 'The worktree directory and its branch are deleted with all the work in them, including gitignored files such as .env.' },
+		{ label: 'A resumes', detail: 'From A′, /resume switches the terminal back to A. Resuming continues the same session ID and appends to it.' },
+	]}
+/>
+
+Notice three things. A branch gets a **new ID**; a resume continues the **same ID**. `/clear` ends nothing for good, because the old conversation is still on disk. And a worktree isolates **files, not state**: removing one deletes files, and two of them can still share a database, a Terraform state, or a `.git` directory.
+
+## Concepts
+
+### Where sessions live
+
+Claude Code saves each session continuously as a JSONL transcript:
+
+```text
+~/.claude/projects/<project>/<session-id>.jsonl
+```
+
+`<project>` is your working directory path with non-alphanumeric characters replaced by `-`. On Windows, `~` is your user profile folder. Transcripts are plain text, and the line format is internal and changes between versions, so use `/export` or `claude -p --output-format json` rather than parsing the files.
+
+By default, a background sweep deletes transcripts older than 30 days, without a message. Change that with `cleanupPeriodDays` in settings (a whole number, minimum 1). Sessions you started or last continued in the desktop app are kept longer by default.
+
+### Getting back to a session
+
+| Command | What it does |
+| --- | --- |
+| `claude --continue` | Reopens the most recent session in the current directory |
+| `claude --resume` | Opens the session picker |
+| `claude --resume <name>` | Resumes that session directly (an ambiguous name opens the picker) |
+| `claude --resume <session-id>` | Resumes that ID, from any directory |
+| `claude --resume <transcript-path>` | Resumes the session in that `.jsonl` file (absolute path) |
+| `claude --from-pr <number>` | Opens the picker filtered to sessions linked to that pull request; also takes a PR URL |
+| `/resume` | Switches to another session from inside one |
+
+A session is linked to a pull request automatically when Claude creates the pull request.
+
+The picker shows sessions from the current worktree. Press `Ctrl+W` for all worktrees of the repository, `Ctrl+A` for every project on the machine, `Ctrl+B` for the current git branch, and `Space` to preview. Sessions made with `claude -p` or the Agent SDK, and sessions whose first prompt was `/loop`, are left out. You can still resume a `-p` or SDK session by its ID.
+
+### Names
+
+Names are resume handles, so set one before you run several tasks at once:
+
+- At startup: `claude -n incremental-orders`
+- During a session: `/rename incremental-orders`
+- In the picker: `Ctrl+R`
+
+If you don't name a session, Claude Code generates a title from your first prompt, and [accepting a plan](../plan-mode/) replaces it with a title based on the plan. Either title also works with `--resume`. The default display name, such as `my-app-3f`, does not.
+
+### Resume, branch, or clear
+
+| You want to | Use | Session ID |
+| --- | --- | --- |
+| Carry on | `claude --continue`, `--resume`, or `/resume` | Same; new messages are appended |
+| Try another direction here | `/branch [name]` | New; the original is unchanged |
+| Try another direction in a new process | `claude --continue --fork-session` | New; the original is unchanged |
+| Start the next task | `/clear [name]` | New and empty; the old one stays resumable |
+
+Details that bite:
+
+- **Permissions.** `/branch` stays in the same process, so "allow for this session" grants carry over. `--fork-session` starts a new process without them.
+- **Background work.** Subagents and commands already running when you type `/branch` report into the new branch, not the original.
+- **Clear and names.** Pass a name to `/clear` to label the session you are leaving. Without one, the new session keeps the name you set on the old one.
+- **Two terminals, one session.** Resuming the same session twice at the same time writes to one transcript, and messages from one of them can be missing later. Add `--fork-session` to each command instead.
+
+`/branch` copies a conversation, not files. To undo file edits inside one session, use [checkpoints](../../foundations/permissions-and-safety/).
+
+### What a resume restores
+
+| Comes back | Does not come back |
+| --- | --- |
+| Conversation history (after compaction: the last summary, plus the messages it left unsummarized and everything since) | Messages that the last compaction summarized |
+| The model, with exceptions such as a retired model | Tool calls that were still running; they are not rerun |
+| The permission mode, with the limits below | Background Bash commands and monitors |
+| An active `/goal` (its turn count, timer, and token baseline reset) | Background subagents and workflows that did not finish; the transcript notes them |
+| Session-scoped scheduled tasks | Expired recurring tasks, one-shot tasks whose time has passed, and a self-paced `/loop` |
+
+**Permission mode** depends on how you resume. `claude --continue`, or `--resume` with an ID or a name that matches one session, restores the mode you left, with exceptions:
+
+- A restored session never comes back in `bypassPermissions` by itself; you enable it again at launch.
+- `auto` returns only if your account still qualifies.
+- Manual can give way to a `defaultMode` from a settings file.
+- Forking a session that ended in plan mode starts in the mode a new session would use.
+
+A session you select in the launch picker starts in the mode a new session would use, except that plan mode is normally kept. `/resume` inside a session keeps your current mode, except that a conversation that ended in plan mode normally resumes in plan mode.
+
+**Launch flags** are not restored. Pass these again: `--mcp-config`, `--plugin-dir`, `--add-dir` (also for directories you added with `/add-dir`), `--settings`, `--fallback-model`, `--tools`, `--allowedTools`, `--disallowedTools`.
+
+These rules are for a conversation loaded from its transcript. If you resume a background session that is still running, Claude Code opens the running session as it is.
+
+### Worktrees: a separate copy of the files
+
+A git worktree is a second working directory with its own files and branch, on the same repository.
+
+```powershell
+claude --worktree incremental-orders    # or -w
+claude -w "#1234"                       # branch from a pull request; keep the quotes
+```
+
+The first command creates `.claude/worktrees/incremental-orders/` on a new branch, `worktree-incremental-orders`, and starts Claude there. The second creates `.claude/worktrees/pr-1234`. You can also ask Claude mid-session to "work in a worktree", and it uses the `EnterWorktree` tool.
+
+Before you start:
+
+- Run `claude` once in the repository and accept the trust dialog. Otherwise an interactive `--worktree` run exits with an error.
+- Add `.claude/worktrees/` to `.gitignore`, so worktrees don't show as untracked files.
+- Know the base. By default (`"fresh"`) a worktree starts from the **remote** default branch, so your unpushed commits are not in it. With no remote, it falls back to your local `HEAD`. To start from your current work, set:
+
+```json
+{
+  "worktree": { "baseRef": "head" }
+}
+```
+
+`baseRef` takes only `"fresh"` or `"head"`, never a branch name. For a specific existing branch, use `git worktree add ../my-dir my-branch` and run `claude` there.
+
+### Carry local files with `.worktreeinclude`
+
+A worktree is a fresh checkout: no `.env`, no virtual environment, no `dbt_packages/`. Install dependencies in it. To carry small local config, add a `.worktreeinclude` file at the project root, in `.gitignore` syntax:
+
+```text
+.env
+config/local.yml
+```
+
+Only files that match a pattern **and** are gitignored are copied, and only when Claude Code creates the worktree with git, which includes subagent worktrees. Watch one case: a `**/` pattern may not reach into a directory that is ignored as a whole. Write `vendor/**/config.json` instead of `**/config.json`.
+
+### What the isolation checks block
+
+A session is isolated when you start it with `--worktree` (without `--tmux`), or when Claude enters a worktree with `EnterWorktree`. Every subagent it spawns gets the same checks:
+
+| Check | Blocks | Applies to |
+| --- | --- | --- |
+| File edits | Edits that target a path in the main checkout | `Edit`, `Write`, `NotebookEdit` |
+| Working directory | A command that runs in the main checkout, or whose directory can't be verified as outside it | Bash, PowerShell, Monitor |
+| Git redirects | `git -C`, `--git-dir`, `GIT_DIR`, `GIT_WORK_TREE`, or a `cd` that points git at the main checkout | Bash, Monitor |
+| Command shape | A command whose git use can't be verified from its text | Bash, Monitor |
+
+This is a guard against accidents, not a sandbox. A plain `cp` or a shell redirect into the main checkout, without git, is not refused by these checks; your permission rules and sandbox settings handle it. **On Windows**, note that PowerShell commands get only the working-directory check.
+
+### Clean up
+
+When you exit an interactive session in a worktree Claude created with git:
+
+| Worktree state | What happens |
+| --- | --- |
+| Clean, session unnamed | Worktree and branch are removed automatically |
+| Clean, session named | Claude Code asks first |
+| Has work: changed or untracked files, or new commits | Claude Code asks: keep or remove |
+| State can't be verified | Claude Code asks, and names what it couldn't check |
+| Another session is in it | Kept, even if you choose remove |
+
+**Remove** deletes the directory and its branch, with all the work in them. Two traps:
+
+- **Gitignored files don't count as work.** A worktree with only a changed `.env` is "clean". Copy out what you need before you exit.
+- **`claude -p` runs never clean up.** Remove theirs with `git worktree remove <path>`; if git says it is locked, run `git worktree unlock <path>` first.
+
+To return to a worktree you kept, run this from the main checkout, with the session ID printed on exit:
+
+```powershell
+claude --worktree incremental-orders --resume <session-id>
+```
+
+If the worktree directory is gone, Claude Code resumes the conversation in the directory you launched from and tells you the worktree is gone.
+
+### Subagents in worktrees
+
+Ask Claude to "use worktrees for your agents", or make it permanent in a [custom subagent](../subagents/):
+
+```markdown
+---
+name: refactorer
+description: Applies mechanical refactors across many files
+isolation: worktree
+---
+```
+
+Each run gets a temporary worktree from the same base branch rule, so set `baseRef` to `"head"` if it must see your unpushed work. If git finds no changes and no new commits, Claude Code can remove it right away. If there is work, it stays. A periodic sweep removes subagent and background-session worktrees older than `cleanupPeriodDays`, but leaves any that still hold changed or untracked files or unpushed commits. The sweep does not touch the worktree of a `--worktree` session you haven't moved to the background.
+
+The subagent takes its starting instruction files from your main conversation, not from its own worktree's `CLAUDE.md`.
+
+### What worktrees still share
+
+- **The `.git` directory**: commits, branches, and remotes are one repository.
+- **Project-scope plugins** installed from the main checkout.
+- **Skills, agents, and commands**: if the worktree has no `.claude/skills` of its own (for example because it is gitignored), the main checkout's load. The same goes for `.claude/agents` and `.claude/commands`.
+- **"Don't ask again" Bash approvals**: saved to the main checkout's `.claude/settings.local.json`, and so shared by all worktrees. **On Windows this differs:** the rule stays with that worktree.
+- **Everything outside git**: databases, warehouses, remote state, ports. Worktrees know nothing about these.
+
+## Your stack
+
+Two tasks, two terminals, one repository:
+
+```powershell
+# Terminal 1: make fct_orders incremental
+claude -w incremental-orders -n incremental-orders
+
+# Terminal 2: fix retries in an Airflow DAG
+claude -w dag-retries -n dag-retries
+```
+
+With `.env` (non-secret local config) in `.worktreeinclude`, both start with it. Their edits can't collide. Their targets still can:
+
+| Tool | Separate per worktree | Still shared, so watch out |
+| --- | --- | --- |
+| dbt | Models, `target/`, and `dbt_packages/` in the project (run `dbt deps` in each) | The target schema in Snowflake or Databricks. Give each worktree its own, or one `dbt run` overwrites the other's tables. |
+| Airflow | DAG files | The scheduler reads its own DAGs folder, which may well be the main checkout |
+| Terraform | `.terraform/` (run `terraform init` in each) | The remote state |
+| Python | The virtual environment, if it is inside the project | Ports, local services, a DuckDB file at an absolute path |
+
+**Terraform needs the most care.** Both worktrees point at the same remote state, so never run state-changing commands from two at once. State locking protects you only if your backend has it on; for the S3 backend, `use_lockfile` defaults to `false` (checked on 2026-11-29). Locking also doesn't keep plans current: apply in one worktree, and the plan you read in the other is out of date. Apply from one worktree, then plan again in the others.
+
+## Exercise
+
+Part 1 makes no file changes, so use one of your own repos. Parts 2 and 3 create worktrees and change files, so they use a scratch repo. Each part is a few short turns. Commands are PowerShell.
+
+**Part 1: branch and return (your own repo).** In a Claude Code session:
+
+1. Type `/rename wt-study`, then ask a question about the code.
+2. Type `/branch alt`. Note the two session IDs it prints. Ask a different follow-up question, with no edits.
+3. Type `/resume wt-study`. The follow-up from `alt` is not there. Open `/resume` with no argument and find both rows.
+
+**Part 2: an isolated session (scratch repo).** Outside any other repository:
+
+```powershell
+mkdir worktree-sandbox
+cd worktree-sandbox
+git init -b main
+Set-Content .gitignore ".env", ".claude/worktrees/"
+Set-Content .worktreeinclude ".env"
+Set-Content .env "DBT_TARGET=dev"
+Set-Content orders.py "def total(rows):", "    return sum(r['amount'] for r in rows)"
+git add .
+git commit -m "base"
+claude
+```
+
+1. Accept the trust dialog, then exit.
+2. Run `claude -w dedup -n dedup`. Ask Claude to add a `dedupe(rows)` function to `orders.py` that keeps the last row per `order_id`, with a `unittest` test, and to run the test.
+3. Ask it to use the Edit tool on `orders.py` in the **main checkout** too. Claude Code should refuse the edit. Don't ask for a workaround.
+4. Exit, choose **keep**, and copy the session ID it prints. Then check the result:
+
+```powershell
+git worktree list
+Get-Content .claude/worktrees/dedup/.env
+Get-Content orders.py
+```
+
+The worktree has its own `.env`, and `orders.py` in the main checkout is unchanged.
+
+**Part 3: return, merge, remove.**
+
+1. Run `claude --worktree dedup --resume <session-id>` with your ID. Ask Claude to commit the work, then leave the session open.
+2. In a second terminal, in `worktree-sandbox`, run `git merge worktree-dedup`. The shared `.git` directory is why this works without a push.
+3. Exit the session. If Claude Code asks, choose **remove**. Run `git worktree list` and `git branch`: the directory, its `.env`, and its branch are gone, and the merged commit is on `main`.
+
+## Self-check
+
+<details>
+<summary>1. What is the difference between <code>--continue</code> and <code>/branch</code>?</summary>
+
+`--continue` reopens the most recent session in the directory under the same session ID and appends to it. `/branch` copies the history into a new session ID and leaves the original unchanged.
+
+</details>
+
+<details>
+<summary>2. Your worktree has a gitignored <code>.env</code> and you choose remove on exit. What happens to it?</summary>
+
+It is deleted with the worktree. Gitignored files don't count as work, so a worktree that is otherwise clean, in an unnamed session, is removed without asking at all. Copy the file out first. `.worktreeinclude` gives a new worktree the main checkout's copy, not the one you changed.
+
+</details>
+
+<details>
+<summary>3. Which setting makes new worktrees start from your current local HEAD?</summary>
+
+`worktree.baseRef: "head"`. The default, `"fresh"`, starts from the remote default branch.
+
+</details>
+
+<details>
+<summary>4. You started a session with <code>--add-dir</code> and a background <code>dbt run</code>. What must you redo after <code>claude --continue</code>?</summary>
+
+Both. Pass `--add-dir` again, because Claude Code doesn't restore that flag, and ask Claude to start the command again, because background commands are not restarted.
+
+</details>
+
+## Sources
+
+- [Manage sessions](https://code.claude.com/docs/en/sessions) (Claude Code docs): resume commands, what a resume restores, names, the picker, branching, transcripts.
+- [Run parallel sessions with worktrees](https://code.claude.com/docs/en/worktrees) (Claude Code docs): `--worktree`, `.worktreeinclude`, isolation checks, cleanup, base branch, what is shared.
+- [How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works) (Claude Code docs): session IDs when you resume or fork.
+- [CLI reference](https://code.claude.com/docs/en/cli-reference) and [Commands](https://code.claude.com/docs/en/commands) (Claude Code docs): `--from-pr`, `--name`, `--fork-session`, `/branch`, `/clear`.
+- [Scheduled tasks](https://code.claude.com/docs/en/scheduled-tasks) (Claude Code docs): which tasks come back on resume.
+- [Model configuration](https://code.claude.com/docs/en/model-config) (Claude Code docs): which model a resumed session uses.
+- [Settings reference](https://code.claude.com/docs/en/settings-reference) and [Settings](https://code.claude.com/docs/en/settings) (Claude Code docs): `cleanupPeriodDays`, and where approvals are saved, including on Windows.
+- [The .claude directory](https://code.claude.com/docs/en/claude-directory) (Claude Code docs): the retention sweep.
+- [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3) (Terraform docs): `use_lockfile` and its default.

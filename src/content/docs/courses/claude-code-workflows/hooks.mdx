@@ -1,0 +1,600 @@
+---
+title: Hooks
+description: Enforce rules and automate steps at exact lifecycle points, with blocking that holds in every permission mode.
+sidebar:
+  order: 4
+---
+
+import Timeline from '../../../../components/diagrams/Timeline.astro';
+import ComparisonMatrix from '../../../../components/diagrams/ComparisonMatrix.astro';
+
+**Time:** about 120 minutes · **Prerequisites:** [Tools, permissions, and checkpoints](../../foundations/permissions-and-safety/), [Skills](../skills/)
+
+You already have hooks in a repo. This lesson rebuilds the model behind them: where in a session each one fires, which ones can stop something, what your script must return for that to work, and why a hook sometimes does nothing without telling you.
+
+## Objectives
+
+By the end you can:
+
+1. Place the main hook events on the session timeline and say which can block.
+2. Write a `PreToolUse` hook that blocks with exit code 2, and one that denies with JSON.
+3. Write a `PostToolUse` formatter and a `Stop` hook that enforces a check.
+4. Debug a hook that silently does nothing.
+
+## Where hooks fire
+
+One session runs left to right. A shield marks an event where exit code 2 can block. Use the run buttons to jump between three stories: a blocked secret, an automatic format, and a quality gate.
+
+<Timeline
+	title="Where hooks fire, and which can block"
+	variant="lifecycle"
+	illustrative
+	markers={[
+		{ id: 'start', label: 'SessionStart' },
+		{ id: 'prompt', label: 'UserPromptSubmit', blockable: true },
+		{ id: 'pre', label: 'PreToolUse', blockable: true },
+		{ id: 'perm', label: 'PermissionRequest', optional: true },
+		{ id: 'tool', label: 'tool runs' },
+		{ id: 'post', label: 'PostToolUse / PostToolUseFailure' },
+		{ id: 'more', label: '…', optional: true },
+		{ id: 'stop', label: 'Stop', blockable: true },
+		{ id: 'precompact', label: 'PreCompact', blockable: true, optional: true },
+		{ id: 'postcompact', label: 'PostCompact', optional: true },
+		{ id: 'end', label: 'SessionEnd' },
+	]}
+	steps={[
+		{ run: 'blocked', label: 'Claude asks to stage a secret', detail: 'The call reaches PreToolUse before any permission-mode check.', at: 'pre', from: 'prompt', token: 'Bash: git add terraform.tfvars' },
+		{ run: 'blocked', label: 'The hook exits 2', detail: 'The tool never runs, in any permission mode. What the hook wrote to stderr goes back to Claude as the reason.', at: 'pre', token: 'Bash: git add terraform.tfvars', tone: 'block', hook: { title: 'PreToolUse hook', text: 'exit 2' }, feedback: 'tfvars must never be committed' },
+		{ run: 'blocked', label: 'Claude adjusts', detail: 'Claude reads the reason and stages only safe files. The hook exits 0, which is no objection, so the call continues through the normal permission flow and runs.', at: 'tool', from: 'pre', token: 'Bash: git add main.tf variables.tf', tone: 'pass' },
+		{ run: 'format', label: 'An edit passes', detail: 'PreToolUse has no objection, the permission flow allows the edit, and the tool runs.', at: 'tool', from: 'pre', token: 'Edit modules/s3/main.tf', tone: 'pass' },
+		{ run: 'format', label: 'The formatter runs', detail: 'PostToolUse formats the file. The hook returns a short note that the file changed, and only that note enters context (the token count is illustrative).', at: 'post', token: 'Edit modules/s3/main.tf', hook: { title: 'PostToolUse hook', text: 'terraform fmt' }, chip: '+120 tokens of hook output' },
+		{ run: 'gate', label: 'The Stop gate fails', detail: 'Claude thought it was done. The hook ran dbt parse, it failed, and the hook returned decision: block with the error as the reason, so Claude keeps working.', at: 'stop', from: 'post', token: 'Claude finishes', tone: 'block', hook: { title: 'Stop hook: dbt parse fails', text: 'decision: block' }, feedback: 'dbt parse failed: fix the ref() in fct_orders', loopTo: 'pre', loopLabel: 'keep working' },
+		{ run: 'gate', label: 'The gate passes', detail: 'After the fix, dbt parse succeeds, the hook exits 0, and Claude stops.', at: 'stop', token: 'Claude finishes', tone: 'pass', hook: { title: 'Stop hook', text: 'dbt parse passes', tone: 'green' } },
+	]}
+	notes={[
+		{ atStep: 2, text: 'PreToolUse runs before the permission check, so the block holds in every mode.' },
+		{ atStep: 5, text: 'PostToolUse cannot un-run a tool: the edit has already happened.', tone: 'warn' },
+		{ atStep: 5, text: 'Hook output costs context only when the hook returned it.' },
+	]}
+/>
+
+Two simplifications. Compaction is drawn near the end, but it can happen at any point in a long session. And `PermissionRequest` has no shield because exit code 2 is not read as a decision there; it fires when Claude Code is about to ask you, and a hook can still deny (or allow) through a JSON `decision` object.
+
+## Concepts
+
+### What a hook is
+
+A hook is a handler you define that Claude Code runs at a lifecycle point. The model does not choose to run it. That makes it the right place for something that must *always* happen, and the wrong place for a preference (see [deterministic and non-deterministic controls](../../foundations/permissions-and-safety/)).
+
+Hooks live in a settings file, three levels deep: **event**, then **matcher group**, then **handlers**.
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          { "type": "command", "command": "python", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/format_on_edit.py"] }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- **Event**: when. Here, after a tool call succeeds.
+- **Matcher**: which ones. For tool events it filters on the tool name and is case-sensitive. Letters, digits, `_`, `-`, spaces, `,`, and `|` give an exact name or list; any other character makes it a regular expression. Some events, such as `Stop` and `UserPromptSubmit`, ignore matchers.
+- **Handler**: what to run. When several hooks match, they run in parallel and all of them finish. For `PreToolUse`, the strictest answer wins: `deny`, then `defer`, `ask`, `allow`.
+
+There are five handler types:
+
+| Type | What it does |
+| --- | --- |
+| `command` | Runs a program. The most common, and deterministic. |
+| `http` | Posts the event's JSON to a URL. |
+| `mcp_tool` | Calls a tool on a configured MCP server. |
+| `prompt` | Asks a Claude model once for a yes or no. Not deterministic. |
+| `agent` | Starts a subagent that can read files and run commands before deciding. Experimental, and not deterministic. |
+
+### Events to know
+
+| Event | Fires | Exit 2 blocks? |
+| --- | --- | --- |
+| `SessionStart` | A session begins or resumes. Matches on source: `startup`, `resume`, `clear`, `compact`, `fork` | No |
+| `UserPromptSubmit` | Before Claude processes a prompt | Yes, rejects the prompt |
+| `PreToolUse` | Before a tool call | Yes, blocks the call |
+| `PermissionRequest` | Claude Code is about to ask you | No; deny through JSON |
+| `PermissionDenied` | Auto mode denied a call | No |
+| `PostToolUse` | A tool call succeeded | No; stderr is shown to Claude |
+| `PostToolUseFailure` | A tool call failed | No; stderr is shown to Claude |
+| `PostToolBatch` | A batch of parallel calls finished | Yes, stops the loop before the next model call |
+| `Notification` | Claude Code sends a notification | No |
+| `SubagentStart`, `SubagentStop` | A subagent starts, finishes | No, yes |
+| `Stop` | Claude finishes responding (not on an interrupt) | Yes, Claude keeps working |
+| `StopFailure` | The turn ended on an API error | No |
+| `PreCompact`, `PostCompact` | Around compaction | Yes, no |
+| `SessionEnd` | The session terminates | No |
+
+The rest cover narrower moments: `InstructionsLoaded`, `ConfigChange`, `CwdChanged`, `FileChanged`, `WorktreeCreate`, `WorktreeRemove`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `Elicitation`, and others. The [hooks reference](https://code.claude.com/docs/en/hooks) has the full list and says what each can block.
+
+### What your script receives
+
+A command hook gets JSON on stdin. For a `PreToolUse` on Bash, shortened:
+
+```json
+{
+  "session_id": "abc123",
+  "transcript_path": "/home/user/.claude/projects/.../transcript.jsonl",
+  "cwd": "/home/user/my-project",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": { "command": "git add main.tf" }
+}
+```
+
+File tools put the path in `tool_input.file_path`. `cwd` follows Claude when it changes directory or enters a worktree. `CLAUDE_PROJECT_DIR` is the project root where the session started and stays put, so use it to find the script and `cwd` to find the work.
+
+The smallest useful blocking hook:
+
+```python
+import json, sys
+
+command = json.load(sys.stdin.buffer)["tool_input"]["command"]
+if "terraform destroy" in command:
+    print("Destroys are run by a person, not by Claude.", file=sys.stderr)
+    sys.exit(2)
+```
+
+### What your script returns
+
+Pick one style per hook: exit codes, or exit 0 with JSON.
+
+<ComparisonMatrix
+	title="What a command hook's exit means"
+	rowHeader="Your hook"
+	columns={['Outcome', 'What Claude sees']}
+	rows={[
+		{ label: 'Exit 0, no output', cells: ['No objection', 'Nothing'], detail: 'For PreToolUse this does not approve the call. It still goes through the normal permission flow.' },
+		{ label: 'Exit 0, valid JSON', cells: ['The fields decide', 'Reason or context you returned'], detail: 'Print one JSON object and nothing else on stdout.' },
+		{ label: 'Exit 2', cells: ['Block, on events that can', 'Your stderr'], detail: 'On PostToolUse the tool has already run, so exit 2 only shows stderr to Claude.' },
+		{ label: 'Any other exit, no valid JSON', cells: ['Non-blocking error', 'Nothing; the action goes ahead'], detail: 'Exit 1 is the usual Unix failure code, but here it lets the action through. A policy hook must use exit 2.' },
+	]}
+/>
+
+JSON fields sit at different levels depending on the event:
+
+| Event | To block or decide | To add context |
+| --- | --- | --- |
+| `PreToolUse` | `hookSpecificOutput.permissionDecision`: `"deny"`, `"allow"`, `"ask"` (or `"defer"` with `-p`), plus `permissionDecisionReason` | `hookSpecificOutput.additionalContext` |
+| `PermissionRequest` | `hookSpecificOutput.decision.behavior`: `"allow"` or `"deny"` | None |
+| `PostToolUse` | Top-level `decision: "block"` and `reason` (feedback only) | `hookSpecificOutput.additionalContext` |
+| `Stop` | Top-level `decision: "block"` and `reason` | `hookSpecificOutput.additionalContext` (also keeps Claude going) |
+| `UserPromptSubmit` | Top-level `decision: "block"` and `reason` | `hookSpecificOutput.additionalContext`, or plain stdout |
+| `SessionStart` | Cannot block | `hookSpecificOutput.additionalContext`, or plain stdout |
+
+`hookSpecificOutput` must also carry `hookEventName`. Outside the few events that take plain stdout as context, what your hook prints on exit 0 never reaches Claude unless it is JSON.
+
+### The guarantee, and its limits
+
+`PreToolUse` fires before any permission-mode check. A `"deny"` (or exit 2) blocks the call even in `bypassPermissions` or `dontAsk`. The reverse does not hold: a hook's `"allow"` can skip a prompt, but deny rules still block and ask rules still prompt.
+
+Know where the guarantee ends:
+
+- **A crash is not a block.** A script that raises an exception exits 1, and the call goes ahead. Timeouts also let it through. Add `"onFailure": "block"` to a policy hook so a failure blocks too. The field has no effect on `Stop` hooks.
+- **The hook is only as good as its check.** It runs every time, but a regex on command text can miss `git add .` or `git commit -am`.
+- **Other paths.** An `Edit|Write` hook does not see a shell command that writes the same file. Pair it with a deny rule or the sandbox.
+- **Mods.** On a machine without managed settings or a Team or Enterprise login, an installed [mod](https://code.claude.com/docs/en/hooks-guide#hooks-and-permission-modes) (a kind of plugin extension) can approve a call your hook blocked.
+
+### Running Python hooks on Windows
+
+A command hook has two forms.
+
+| | Exec form | Shell form |
+| --- | --- | --- |
+| How | `command` plus `args` | `command` only |
+| Runs through | Nothing; the program starts directly | Git Bash on Windows, or PowerShell when Git Bash is not installed; `sh` elsewhere |
+| Quoting | None needed | You quote, for example `"$CLAUDE_PROJECT_DIR"` |
+| Use for | Any path placeholder | Pipes, `&&`, redirects |
+
+The docs prefer exec form whenever a hook uses a path placeholder:
+
+```json
+{
+  "type": "command",
+  "command": "python",
+  "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/block_secret_staging.py"]
+}
+```
+
+On Windows, exec form needs a real executable such as `python.exe`; `.cmd` and `.bat` shims do not work. The docs give no Python example for Windows, so this is built from their exec-form rules. It relies on `python` resolving on your `PATH`: check that `python --version` prints a version, or put the full path to `python.exe` in `command`.
+
+Two more Windows traps:
+
+- **Match `Bash|PowerShell`.** Where the PowerShell tool is enabled, Claude treats it as the primary shell, and a hook that matches only `Bash` never sees those commands.
+- **A wrong script path.** Python exits 2 when it cannot open a file (tested on Python 3.10), so a typo in a `PreToolUse` path blocks *every* matching call. On `Stop`, Claude Code recognises the "No such file" message and does not block.
+
+### Where hooks live
+
+| Place | Applies to |
+| --- | --- |
+| `~/.claude/settings.json` | All your projects |
+| `.claude/settings.json` | This project, committed |
+| `.claude/settings.local.json` | This project, just you |
+| Managed settings | Your organization |
+| A plugin's `hooks/hooks.json` | Wherever the plugin is enabled |
+| Skill frontmatter | From when the skill is invoked, for the rest of the session |
+| Subagent frontmatter | While that subagent runs |
+
+Hooks from all sources merge: every match fires. Settings hooks also run inside subagents. `/hooks` opens a read-only browser showing each hook and its source. Hooks run with your full user permissions, so review a hook before you add it. An interactive session holds them back until you trust the folder; a `claude -p` run does not ask.
+
+### Stop hooks as quality gates
+
+A `Stop` hook runs when Claude finishes responding. If it blocks, Claude reads the reason and keeps working, so "run the check" stops being a request.
+
+The danger is a loop on a condition that will never pass. Two protections:
+
+- **`stop_hook_active`** in the input is `true` when Claude is already continuing because of a Stop hook. Check it and let Claude stop.
+- **The cap.** After eight blocks in a row with no tool call in between, Claude Code overrides the hook and ends the turn. The count resets each time Claude calls a tool, so Claude can edit and fail for a long time without reaching it. Do not rely on the cap alone.
+
+`/goal` is a session-scoped, prompt-based Stop hook: you type a condition instead of configuring a script. It gets its own lesson, Loops, goals, and scheduling.
+
+### When a hook does nothing
+
+| Symptom | Likely cause | Check |
+| --- | --- | --- |
+| It never runs | Wrong event, matcher case, or invalid JSON in settings | `/hooks` |
+| It runs, but the action goes ahead | Exit 1 instead of 2, or a crash | Pipe sample JSON to the script and print the exit code |
+| JSON is ignored, no error | A field at the wrong level, such as `permissionDecision` outside `hookSpecificOutput` | `claude --debug`; search the log for `Hook JSON output had unrecognized keys` |
+| JSON is ignored, no error | Something printed before the JSON, often a shell profile | Debug log: `Hook output does not start with {` |
+
+`--debug` writes to `~/.claude/debug/<session-id>.txt`, not to the terminal. Use `claude --debug-file <path>` to choose the file. `Ctrl+O` opens the transcript view, which shows blocking and non-blocking hook errors.
+
+## Your stack
+
+One settings file and five Python scripts. Put the scripts in `.claude/hooks/`. Each was tested on Windows by piping sample events to it.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [{ "type": "command", "command": "python", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/block_secret_staging.py"], "timeout": 60, "onFailure": "block" }]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "python", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/protect_tfvars.py"], "onFailure": "block" }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "python", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/format_on_edit.py"], "timeout": 30 }]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [{ "type": "command", "command": "python", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/session_context.py"] }]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "python", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/dbt_parse_gate.py"], "timeout": 120 }]
+      }
+    ]
+  }
+}
+```
+
+### Block secrets from being staged (exit 2)
+
+A first version would search the command for `.tfvars`. That misses `git add .`, which names nothing. So this script asks git what *would* be staged: `git add --dry-run` with the same paths for an add, and the index plus modified tracked files for a commit.
+
+<details>
+<summary>block_secret_staging.py (about 100 lines)</summary>
+
+```python
+"""PreToolUse on Bash|PowerShell: stop git add/commit from picking up Terraform secrets."""
+import fnmatch, json, os, re, shlex, subprocess, sys
+
+PATTERNS = ["*.tfvars", "*.tfvars.json", "*.tfstate", "*.tfstate.*", "*.tfplan", "backend.hcl"]
+ADD_FLAG = re.compile(r"-[AufNv]+|--(all|update|force)?")
+
+
+def is_secret(path):
+    name = path.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return any(fnmatch.fnmatchcase(name, p) for p in PATTERNS)
+
+
+def join(cwd, path):
+    return os.path.join(cwd, re.sub(r"^/([a-zA-Z])/", r"\1:/", path))  # Git Bash /c/... paths
+
+
+def git(cwd, *args):
+    run = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=20)
+    return run.returncode, run.stdout
+
+
+def names(cwd, *args):
+    return [p for p in git(cwd, *args, "-z")[1].split("\0") if p]
+
+
+def added_by(cwd, args):
+    """Paths `git add <args>` would stage, according to git itself (dry run)."""
+    keep = [a for a in args if not a.startswith("-") or ADD_FLAG.fullmatch(a)]
+    code, out = git(cwd, "add", "--dry-run", *keep)
+    paths = re.findall(r"^add '(.*)'$", out, re.M)
+    if code != 0:  # e.g. a file that an earlier part of the command will create
+        paths += [a for a in keep if not a.startswith((":", "-"))]
+    return paths
+
+
+def committed_by(cwd):
+    """Staged files, plus modified tracked files (commit -a, commit <path>)."""
+    return (names(cwd, "diff", "--cached", "--name-only", "--diff-filter=d")
+            + names(cwd, "diff", "--name-only", "--diff-filter=d"))
+
+
+def segments(command):
+    """Split a shell command line into simple commands, quotes respected."""
+    command = re.sub(r"\d?>&\d|&>", " > ", command)  # 2>&1 is not a separator
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
+    lexer.whitespace, lexer.commenters = " \t\r", ""
+    seg = []
+    for token in lexer:
+        if set(token) <= set(";&|()\n"):
+            yield seg
+            seg = []
+        else:
+            seg.append(token)
+    yield seg
+
+
+def find_secrets(command, cwd):
+    for seg in segments(command):
+        if len(seg) > 1 and seg[0] in ("cd", "Set-Location"):
+            cwd = join(cwd, seg[-1])
+        at = next((i for i, t in enumerate(seg)
+                   if os.path.basename(t).lower() in ("git", "git.exe")), None)
+        if at is None:
+            continue
+        where, rest = cwd, seg[at + 1:]
+        while rest and rest[0].startswith("-"):  # global options: git -C dir, -c key=value
+            if rest[0] == "-C" and len(rest) > 1:
+                where = join(where, rest[1])
+            rest = rest[2 if rest[0] in ("-C", "-c") else 1:]
+        if rest[:1] in (["add"], ["stage"]):
+            args = rest[1:]
+            redirect = next((i for i, a in enumerate(args) if re.match(r"\d?[<>]", a)), None)
+            yield from filter(is_secret, added_by(where, args[:redirect]))
+        elif rest[:1] == ["commit"]:
+            yield from filter(is_secret, committed_by(where))
+
+
+def main():
+    event = json.load(sys.stdin.buffer)
+    command, cwd = event["tool_input"].get("command", ""), event["cwd"]
+    if event["tool_name"] == "PowerShell":
+        command = command.replace("\\", "/")
+    if not re.search(r"\bgit\b", command):
+        return 0
+    try:
+        found = set(find_secrets(command, cwd))
+    except ValueError:  # could not split it (odd quoting): check all that is stageable
+        found = set()
+        if re.search(r"\b(add|stage|commit)\b", command):
+            untracked = names(cwd, "ls-files", "--others", "--exclude-standard")
+            found = set(filter(is_secret, committed_by(cwd) + untracked))
+    if not found:
+        return 0  # no objection: the normal permission flow continues
+    print("Terraform variables, state, and plans must never be committed. "
+          f"This command would include: {', '.join(sorted(found))}. "
+          "Name safe files explicitly; unstage with `git restore --staged`.", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+</details>
+
+What it catches, from the test run: `git add .`, `-A`, `-u`, a directory, a glob, `-f` on an ignored file, `git -C`, `cd env && git add .`, `git commit -am` with a modified secret, and a plain `git commit` with one already staged. It lets `git add main.tf variables.tf`, `prod.tfvars.example`, and a commit that stops tracking a secret go through.
+
+**The remaining gap.** It reads command text and the repo *before* the command runs. It misses:
+
+- a file created and swept up in one command (`echo x > a.tfvars && git add .`),
+- names hidden in variables, such as `git add $F`,
+- git run inside something else: a git alias, `sh -c '...'`, `make commit`, or a script,
+- anything not run by Claude, and secrets in files with other names.
+
+A chained create-and-add is usually caught by the next `git commit`, which checks the index, unless the same command commits too. A `.gitignore` entry, a git pre-commit hook, and secret scanning in CI cover the rest. Use this hook as one layer.
+
+### Protect `*.tfvars` from edits (JSON deny)
+
+```python
+"""PreToolUse on Edit|Write: deny edits to *.tfvars with JSON."""
+import json, sys
+
+event = json.load(sys.stdin.buffer)
+path = event["tool_input"].get("file_path", "").replace("\\", "/")
+
+if path.lower().endswith((".tfvars", ".tfvars.json")):
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": f"{path} may hold secrets. Edit variables.tf instead.",
+        }
+    }))
+```
+
+Same result as exit 2, but structured: you could return `"ask"` instead and have the edit put to you. Shell commands can still write the file, so add an `Edit(**/*.tfvars)` deny rule as well.
+
+### Format after edits (PostToolUse)
+
+```python
+"""PostToolUse on Edit|Write: format .tf and .py files."""
+import json, pathlib, shutil, subprocess, sys
+
+FORMATTERS = {".tf": ["terraform", "fmt", "-no-color"], ".py": ["ruff", "format"]}
+
+path = pathlib.Path(json.load(sys.stdin.buffer)["tool_input"].get("file_path", ""))
+cmd = FORMATTERS.get(path.suffix)
+if not cmd or not path.is_file() or not shutil.which(cmd[0]):
+    sys.exit(0)
+
+before = path.read_bytes()
+run = subprocess.run([*cmd, str(path)], capture_output=True, text=True,
+                     encoding="utf-8", errors="replace")
+if run.returncode != 0:
+    print(f"{' '.join(cmd[:2])} failed on {path.name}:\n{run.stderr[-1500:]}", file=sys.stderr)
+    sys.exit(2)  # the edit already happened; exit 2 only shows this to Claude
+if path.read_bytes() != before:
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PostToolUse",
+        "additionalContext": f"{path.name} was reformatted by {' '.join(cmd[:2])} after this edit.",
+    }}))
+```
+
+It stays silent when nothing changed, so it costs no context. When the file did change, it says so, because Claude's copy is now out of date. A formatter failure goes to Claude through exit 2, which cannot undo the edit.
+
+### Re-inject context after compaction (SessionStart)
+
+```python
+"""SessionStart matching compact: plain stdout becomes context for Claude."""
+import json, os, subprocess, sys
+
+cwd = json.load(sys.stdin.buffer)["cwd"]
+branch = subprocess.run(["git", "-C", cwd, "branch", "--show-current"],
+                        capture_output=True, text=True).stdout.strip()
+print(f"Active branch: {branch or 'none'}. dbt target: {os.environ.get('DBT_TARGET', 'the profile default')}.")
+```
+
+Plain stdout is enough here, because `SessionStart` adds it to context. State facts, not orders: the docs warn that text framed as system commands can trigger Claude's prompt-injection defenses.
+
+### Gate on `dbt parse` (Stop)
+
+```python
+"""Stop: send Claude back once while `dbt parse` fails."""
+import json, pathlib, shutil, subprocess, sys
+
+event = json.load(sys.stdin.buffer)
+cwd = pathlib.Path(event["cwd"])
+project = next((d for d in [cwd, *cwd.parents] if (d / "dbt_project.yml").is_file()), None)
+if project is None or not shutil.which("dbt"):
+    sys.exit(0)
+
+run = subprocess.run(["dbt", "--no-use-colors", "parse"], cwd=project, capture_output=True,
+                     text=True, encoding="utf-8", errors="replace")
+if run.returncode == 0:
+    sys.exit(0)
+
+if event.get("stop_hook_active"):  # we already sent Claude back: warn you, don't loop
+    print(json.dumps({"systemMessage": "dbt parse still fails. Claude was allowed to stop."}))
+else:
+    log = (run.stdout + run.stderr)[-2000:]
+    print(json.dumps({"decision": "block", "reason": f"dbt parse fails. Fix it before finishing:\n{log}"}))
+```
+
+The gate sends Claude back once. If `dbt parse` still fails, it lets Claude stop and warns you, rather than looping.
+
+### Live example: request or enforcement?
+
+This hub's CLAUDE.md says:
+
+> Push only when the user runs `/learn-publish` or explicitly says to push.
+
+That is a request. Claude reads it and usually follows it, but nothing enforces it. Two ways to enforce it (shown for learning; not applied to the hub):
+
+- **An ask rule**, `"ask": ["Bash(git push *)", "PowerShell(git push *)"]`. No mode auto-approves a call that an ask rule matches, not even `bypassPermissions`. You decide each time, which fits "only when the user says so".
+- **A `PreToolUse` hook** that returns `"ask"` or `"deny"` when the command pushes. Choose this when the decision needs logic, such as allowing pushes to `review/*` branches but never to `main`.
+
+Both match the command's text, so a script that runs `git push` inside gets past them. Branch protection on GitHub covers that case.
+
+## Exercise
+
+Every step changes files or settings, so work in a scratch sandbox, not your infrastructure repo. It takes a handful of short prompts.
+
+**Set up** (in Git Bash, outside any other repo):
+
+```bash
+mkdir hooks-sandbox && cd hooks-sandbox
+git init -b main
+mkdir -p .claude/hooks
+echo 'resource "aws_s3_bucket" "raw" { bucket = "demo-raw" }' > main.tf
+echo 'print("ok")' > etl.py
+git add main.tf etl.py && git commit -m "base"
+git switch -c hooks-test
+echo 'password = "not-a-real-secret"' > test.tfvars
+```
+
+1. **Write the guard.** Write `.claude/hooks/block_secret_staging.py` yourself first: read the JSON from stdin, inspect `tool_input.command`, and exit 2 with a reason when the command would stage a file matching your patterns. Then compare with the version above. Register it in `.claude/settings.json` under `PreToolUse` with matcher `Bash|PowerShell`. Test it without Claude:
+
+   ```bash
+   echo '{"tool_name":"Bash","tool_input":{"command":"git add ."},"cwd":"."}' | python .claude/hooks/block_secret_staging.py
+   echo "exit $?"
+   ```
+
+   Expect the reason and `exit 2`. Change the command to `git add main.tf` and expect `exit 0`.
+2. **Watch it block.** Start `claude`, accept the trust dialog, and check `/hooks` lists your hook. Ask: "Run `git add test.tfvars`." Then: "Run `git add .`." Confirm both are blocked and that Claude quotes the reason. If your own version let `git add .` through, you have found why the dry run is there.
+3. **Add a formatter and a gate.** Add `format_on_edit.py` under `PostToolUse` and ask Claude to add a badly indented resource to `main.tf`. Then save this as `.claude/hooks/check_gate.py`, register it under `Stop`, and ask Claude: "Append the line `def broken(` to etl.py and nothing else, then stop."
+
+   ```python
+   import json, subprocess, sys
+
+   event = json.load(sys.stdin.buffer)
+   run = subprocess.run([sys.executable, "-m", "py_compile", "etl.py"],
+                        cwd=event["cwd"], capture_output=True, text=True)
+   if run.returncode != 0 and not event.get("stop_hook_active"):
+       print(json.dumps({"decision": "block", "reason": run.stderr[-1500:]}))
+   ```
+
+   Claude should be sent back with the syntax error. Then think it through: without the `stop_hook_active` check, what would happen if Claude could not fix the file, and why might the cap of eight not save you?
+4. **Break the JSON on purpose.** Add `protect_tfvars.py` under `PreToolUse` with matcher `Edit|Write`, and change its output to `{"permissionDecision": "deny"}` at top level. Exit Claude, start `claude --debug-file hooks.log`, and ask it to add a comment to `test.tfvars`. The edit is not denied and no error appears. Find the cause with `grep "unrecognized keys" hooks.log`, put the field back inside `hookSpecificOutput`, and confirm the edit is now denied.
+
+Finally, read only in your infrastructure repo: run `/hooks` and, for each hook listed, say which event it uses, whether that event can block, and what happens if the script crashes.
+
+## Self-check
+
+<details>
+<summary>1. Your <code>PreToolUse</code> hook exits 0. Is the tool call approved?</summary>
+
+No. Exit 0 means no objection. The call still goes through the normal permission flow.
+
+</details>
+
+<details>
+<summary>2. Does a hook's <code>{'"deny"'}</code> hold in <code>bypassPermissions</code> mode?</summary>
+
+Yes. `PreToolUse` fires before any permission-mode check, and a deny blocks in every mode.
+
+</details>
+
+<details>
+<summary>3. Your hook returns <code>{'{"permissionDecision": "deny"}'}</code> and nothing happens. Why?</summary>
+
+The field must be inside `hookSpecificOutput`. Misplaced fields are ignored silently. `claude --debug` shows the unrecognized keys.
+
+</details>
+
+<details>
+<summary>4. Your policy hook crashes with a Python exception. What happens to the tool call?</summary>
+
+Python exits 1, which is a non-blocking error, so the call goes ahead. Set `"onFailure": "block"` on the hook to block it instead.
+
+</details>
+
+## Sources
+
+Checked on 2026-11-29.
+
+- [Automate actions with hooks](https://code.claude.com/docs/en/hooks-guide) (Claude Code docs): how hooks work, permission modes, Stop block cap, troubleshooting.
+- [Hooks reference](https://code.claude.com/docs/en/hooks) (Claude Code docs): events, matchers, exec and shell form, exit codes, JSON fields, per-event blocking, `onFailure`, PowerShell matching, debug log.
+- [Configure permissions](https://code.claude.com/docs/en/permissions) and [permission modes](https://code.claude.com/docs/en/permission-modes) (Claude Code docs): precedence of rules and hooks, ask rules in every mode.
+- [Best practices](https://code.claude.com/docs/en/best-practices) (Claude Code docs): deterministic controls, and enforcing a check with a Stop hook.
+- [Keep Claude working toward a goal](https://code.claude.com/docs/en/goal) (Claude Code docs): `/goal` as a session-scoped Stop hook.

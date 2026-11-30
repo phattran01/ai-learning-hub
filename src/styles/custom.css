@@ -1405,3 +1405,661 @@
 		animation: none;
 	}
 }
+
+/* Timeline */
+
+/* The drawing keeps its size on phones and scrolls inside the figure. */
+.tl-scroll {
+	overflow-x: auto;
+	border-radius: 0.4rem;
+}
+
+.tl-scroll:focus-visible {
+	outline: 2px solid var(--diagram-accent-high);
+	outline-offset: 2px;
+}
+
+.timeline .tl-scroll svg {
+	max-width: none;
+}
+
+.timeline svg text {
+	fill: var(--diagram-text);
+	font-size: 11px;
+}
+
+.timeline svg .tl-mono {
+	font-family: var(--sl-font-mono);
+	font-size: 10.5px;
+}
+
+.timeline .tl-runs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+	margin-bottom: 0.6rem;
+}
+
+.timeline .tl-runs button {
+	font: inherit;
+	font-size: var(--sl-text-sm);
+	padding: 0.15rem 0.7rem;
+	border: 1px solid var(--diagram-line);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--diagram-muted);
+	cursor: pointer;
+}
+
+.timeline .tl-runs button.current {
+	border-color: var(--diagram-accent);
+	background: var(--diagram-accent-low);
+	color: var(--diagram-text);
+}
+
+.timeline .tl-runs button:focus-visible {
+	outline: 2px solid var(--diagram-accent-high);
+	outline-offset: 2px;
+}
+
+.timeline .tl-line {
+	stroke: var(--diagram-line);
+	stroke-width: 3;
+	stroke-linecap: round;
+}
+
+.timeline .tl-leader,
+.timeline .tl-grid {
+	stroke: var(--diagram-line);
+	stroke-width: 1;
+	stroke-dasharray: 2 4;
+}
+
+.timeline .tl-grid {
+	opacity: 0.6;
+}
+
+.timeline .tl-actor rect {
+	fill: var(--diagram-accent-low);
+	stroke: var(--diagram-accent);
+	stroke-width: 1.5;
+}
+
+.timeline .tl-actor text,
+.timeline .tl-hook-title,
+.timeline .tl-lane-label {
+	font-weight: 600;
+}
+
+.timeline svg .tl-lane-label {
+	font-size: 12px;
+}
+
+.timeline svg .tl-sub {
+	fill: var(--diagram-muted);
+}
+
+.timeline .tl-mark {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-muted);
+	stroke-width: 1.5;
+}
+
+.timeline .blockable .tl-mark {
+	stroke: var(--diagram-amber);
+}
+
+.timeline .optional .tl-mark {
+	stroke-dasharray: 3 2.5;
+}
+
+.timeline svg .tl-marker .tl-label {
+	fill: var(--diagram-muted);
+}
+
+.timeline .tl-marker[role='button'],
+.timeline .tl-event {
+	cursor: pointer;
+	outline: none;
+}
+
+.timeline .tl-marker.here .tl-mark {
+	fill: var(--diagram-accent-low);
+	stroke-width: 2.5;
+}
+
+.timeline svg .tl-marker.here .tl-label {
+	fill: var(--diagram-text);
+	font-weight: 600;
+}
+
+.timeline .tl-marker:focus-visible .tl-mark,
+.timeline .tl-event:focus-visible .tl-dot {
+	stroke: var(--diagram-accent-high);
+	stroke-width: 4;
+}
+
+.timeline .tl-marker:focus-visible .tl-label,
+.timeline .tl-event:focus-visible text {
+	text-decoration: underline;
+}
+
+.timeline .tl-step {
+	visibility: hidden;
+	pointer-events: none;
+}
+
+.timeline .tl-step.current {
+	visibility: visible;
+}
+
+.timeline .tl-hook,
+.timeline .tl-link,
+.timeline .tl-loop,
+.timeline .tl-bubble {
+	opacity: 0;
+	transition: opacity 0.25s;
+}
+
+.timeline .tl-step .show {
+	opacity: 1;
+}
+
+.timeline .tl-hook rect,
+.timeline .tl-bubble rect,
+.timeline .tl-prompt rect {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+	stroke-width: 1.5;
+}
+
+.timeline svg .tl-hook text,
+.timeline svg .tl-bubble text,
+.timeline svg .tl-prompt text {
+	fill: var(--tone-high);
+}
+
+.timeline .tl-bubble polygon,
+.timeline .tl-prompt polygon,
+.timeline .tl-loop polygon {
+	fill: var(--tone);
+}
+
+.timeline .tl-stem,
+.timeline .tl-link path,
+.timeline .tl-loop path {
+	fill: none;
+	stroke: var(--tone);
+	stroke-width: 1.5;
+}
+
+.timeline .tl-link path,
+.timeline .tl-loop path {
+	stroke-dasharray: 5 4;
+}
+
+/* The halo keeps the words readable over the lane's markers. */
+.timeline svg .tl-loop text {
+	fill: var(--tone-high);
+	font-weight: 600;
+	paint-order: stroke;
+	stroke: var(--sl-color-bg-nav);
+	stroke-width: 4px;
+}
+
+.timeline .tl-token,
+.timeline .tl-pill {
+	--tone: var(--diagram-accent);
+	--tone-low: var(--diagram-accent-low);
+	--tone-high: var(--diagram-accent-high);
+	pointer-events: none;
+}
+
+.timeline .tl-token[data-tone='pass'],
+.timeline .tl-pill[data-tone='pass'] {
+	--tone: var(--diagram-green);
+	--tone-low: var(--diagram-green-low);
+	--tone-high: var(--diagram-green-high);
+}
+
+.timeline .tl-token[data-tone='block'],
+.timeline .tl-pill[data-tone='block'] {
+	--tone: var(--diagram-red);
+	--tone-low: var(--diagram-red-low);
+	--tone-high: var(--diagram-red-high);
+}
+
+.timeline .tl-token circle {
+	fill: var(--tone);
+	filter: drop-shadow(0 0 5px var(--tone));
+}
+
+.timeline svg .tl-token text {
+	fill: var(--sl-color-black);
+	font-weight: 700;
+}
+
+.timeline .tl-pill rect {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+	stroke-width: 1.5;
+}
+
+.timeline svg .tl-pill text {
+	fill: var(--tone-high);
+}
+
+.timeline .tl-commit,
+.timeline .tl-dot {
+	fill: var(--tone);
+}
+
+.timeline .tl-box rect {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+	stroke-width: 1.5;
+}
+
+.timeline svg .tl-box text {
+	fill: var(--tone-high);
+}
+
+.timeline .tl-box path,
+.timeline .tl-fork {
+	fill: none;
+	stroke: var(--tone);
+	stroke-width: 2;
+}
+
+.timeline .kind-end .tl-fork {
+	stroke-dasharray: 4 4;
+}
+
+.timeline .tl-branch,
+.timeline .tl-box,
+.timeline .tl-git-note,
+.timeline .tl-lane,
+.timeline .tl-timed {
+	transition: opacity 0.4s;
+}
+
+.timeline svg .tl-git-note {
+	fill: var(--diagram-red-high);
+	font-weight: 600;
+	opacity: 0;
+}
+
+/* Not reached yet, or over. */
+.timeline .tl-branch.hidden,
+.timeline .tl-timed.hidden {
+	opacity: 0;
+	visibility: hidden;
+}
+
+.timeline .tl-branch.faded .tl-box {
+	opacity: 0.3;
+}
+
+.timeline .tl-branch.faded .tl-box rect {
+	stroke-dasharray: 5 4;
+}
+
+.timeline .tl-branch.faded .tl-git-note {
+	opacity: 1;
+}
+
+.timeline .tl-lane-name.future,
+.timeline .tl-lane.future {
+	opacity: 0.25;
+}
+
+.timeline .tl-lane-name.ended,
+.timeline .tl-lane.ended {
+	opacity: 0.6;
+}
+
+.timeline .tl-gutter {
+	pointer-events: none;
+}
+
+.timeline .tl-gutter rect {
+	fill: var(--sl-color-bg-nav);
+}
+
+.timeline .tl-run {
+	stroke: var(--tone);
+	stroke-width: 3;
+	stroke-linecap: round;
+}
+
+.timeline .tl-event.active .tl-label {
+	font-weight: 600;
+}
+
+.timeline .tl-glyph {
+	fill: none;
+	stroke: var(--sl-color-black);
+	stroke-width: 2;
+}
+
+.timeline .tl-tag rect {
+	fill: var(--sl-color-bg-nav);
+	stroke: var(--tone);
+	stroke-dasharray: 3 2;
+}
+
+.timeline .tl-tick {
+	stroke: var(--tone);
+	stroke-width: 3;
+}
+
+.timeline .tl-whisker {
+	fill: none;
+	stroke: var(--diagram-muted);
+	stroke-width: 1.2;
+}
+
+.timeline .tl-seg {
+	fill: var(--tone);
+}
+
+.timeline .tl-level {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+	stroke-width: 1;
+}
+
+.timeline .tl-playhead {
+	stroke: var(--diagram-accent-high);
+	stroke-width: 1.5;
+	opacity: 0.7;
+	pointer-events: none;
+}
+
+.timeline .tl-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem 1rem;
+	margin: 0.5rem 0 0;
+	padding: 0;
+	list-style: none;
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-muted);
+}
+
+.timeline .tl-legend li {
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	margin: 0;
+}
+
+.timeline .tl-legend .tl-key {
+	width: 1.1rem;
+	height: 1.1rem;
+	margin: 0;
+}
+
+.timeline .tl-key-shield,
+.timeline .tl-key-optional {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-amber);
+	stroke-width: 2;
+}
+
+.timeline .tl-key-optional {
+	stroke: var(--diagram-muted);
+	stroke-dasharray: 4 3;
+}
+
+.timeline .tl-swatch {
+	width: 0.8rem;
+	height: 0.8rem;
+	border-radius: 0.2rem;
+	background: var(--tone);
+}
+
+.timeline .tl-panel {
+	margin-top: 0.6rem;
+	padding: 0.5rem 0.75rem;
+	border: 1px solid var(--diagram-line);
+	border-radius: 0.5rem;
+	font-size: var(--sl-text-sm);
+	overflow-wrap: anywhere;
+}
+
+.timeline .tl-panel-title {
+	margin: 0;
+	font-weight: 600;
+	color: var(--diagram-text);
+}
+
+/* All states share one grid cell so the height never jumps. */
+.timeline .tl-panel-states {
+	display: grid;
+}
+
+.timeline .tl-panel-state {
+	grid-area: 1 / 1;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-family: var(--sl-font-mono);
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-text);
+	visibility: hidden;
+}
+
+.timeline .tl-panel-state.active {
+	visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.timeline * {
+		transition: none;
+	}
+}
+
+/* FanOut */
+
+/* The drawing keeps a readable size on phones and scrolls inside the figure. */
+.fan-scroll {
+	overflow-x: auto;
+	border-radius: 0.4rem;
+}
+
+.fan-scroll:focus-visible {
+	outline: 2px solid var(--diagram-accent-high);
+	outline-offset: 2px;
+}
+
+.fan-out .fan-scroll svg {
+	min-width: 600px;
+	max-width: 720px;
+}
+
+.fan-out .fan-toggle {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+	margin-bottom: 0.6rem;
+}
+
+.fan-out .fan-toggle button {
+	font: inherit;
+	font-size: var(--sl-text-sm);
+	padding: 0.15rem 0.7rem;
+	border: 1px solid var(--diagram-line);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--diagram-muted);
+	cursor: pointer;
+}
+
+.fan-out .fan-toggle button:hover {
+	border-color: var(--diagram-accent);
+}
+
+.fan-out .fan-toggle button[aria-pressed='true'] {
+	border-color: var(--diagram-accent);
+	background: var(--diagram-accent-low);
+	color: var(--diagram-text);
+}
+
+.fan-out .fan-toggle button:focus-visible {
+	outline: 2px solid var(--diagram-accent-high);
+	outline-offset: 2px;
+}
+
+.fan-out svg text {
+	fill: var(--diagram-text);
+	font-size: 11px;
+}
+
+.fan-out svg .fan-title {
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.fan-out svg .fan-small {
+	fill: var(--diagram-muted);
+}
+
+.fan-out .fan-link {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+	stroke-dasharray: 4 5;
+	transition: stroke 0.3s, opacity 0.3s;
+}
+
+.fan-out .fan-link.active {
+	stroke: var(--diagram-accent);
+}
+
+.fan-out .fan-box {
+	fill: var(--diagram-surface);
+	stroke: var(--diagram-line);
+	stroke-width: 1.5;
+	transition: stroke 0.3s;
+}
+
+.fan-out .fan-main .fan-box,
+.fan-out .fan-worker.busy .fan-box,
+.fan-out .fan-result .fan-box,
+.fan-out .fan-child .fan-box {
+	stroke: var(--tone);
+}
+
+.fan-out .fan-tray rect {
+	fill: none;
+	stroke: var(--diagram-line);
+	stroke-dasharray: 4 4;
+}
+
+.fan-out .fan-track {
+	fill: var(--sl-color-bg-nav);
+	stroke: var(--diagram-line);
+}
+
+.fan-out .fan-fill {
+	fill: var(--tone);
+}
+
+.fan-out .fan-badge rect,
+.fan-out .fan-depth rect,
+.fan-out .fan-chip rect {
+	fill: var(--tone-low);
+	stroke: var(--tone);
+}
+
+.fan-out svg .fan-badge text,
+.fan-out svg .fan-depth text,
+.fan-out svg .fan-chip text {
+	fill: var(--tone-high);
+}
+
+.fan-out svg .fan-depth text {
+	font-weight: 600;
+}
+
+.fan-out .fan-counter rect {
+	fill: none;
+	stroke: var(--diagram-line);
+}
+
+.fan-out .fan-dot {
+	fill: var(--diagram-amber);
+	pointer-events: none;
+}
+
+.fan-out .fan-dot.read {
+	fill: var(--diagram-blue);
+}
+
+.fan-out .fan-result,
+.fan-out .fan-child-part {
+	opacity: 0;
+	visibility: hidden;
+	transition: opacity 0.4s;
+}
+
+.fan-out .fan-result.shown,
+.fan-out .fan-child-part.shown {
+	opacity: 1;
+	visibility: visible;
+}
+
+.fan-out .fan-child-link {
+	fill: none;
+	stroke: var(--diagram-purple);
+	stroke-width: 1.5;
+}
+
+.fan-out svg .fan-cell-head {
+	font-weight: 600;
+	fill: var(--diagram-muted);
+}
+
+.fan-out .fan-rule {
+	stroke: var(--diagram-line);
+}
+
+/* The "with" level, marked on the main meter while the "without" run shows. */
+.fan-out .fan-compare {
+	visibility: hidden;
+}
+
+.fan-out.mode-without .fan-compare {
+	visibility: visible;
+}
+
+.fan-out .fan-compare line {
+	stroke: var(--diagram-text);
+	stroke-width: 2;
+}
+
+.fan-out.mode-without .fan-main-fill {
+	fill: var(--diagram-amber);
+}
+
+.fan-out .fan-worker {
+	transition: opacity 0.3s;
+}
+
+/* Workers sit idle in the "without" run. */
+.fan-out.mode-without .fan-link,
+.fan-out.mode-without .fan-worker {
+	opacity: 0.35;
+}
+
+.fan-out .fan-detail-without {
+	display: block;
+	margin-top: 0.25rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.fan-out * {
+		transition: none;
+	}
+}

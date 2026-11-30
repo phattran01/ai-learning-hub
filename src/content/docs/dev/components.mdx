@@ -10,6 +10,8 @@ import DialSelector from '../../../components/diagrams/DialSelector.astro';
 import LayerStack from '../../../components/diagrams/LayerStack.astro';
 import ComparisonMatrix from '../../../components/diagrams/ComparisonMatrix.astro';
 import FileTree from '../../../components/diagrams/FileTree.astro';
+import Timeline from '../../../components/diagrams/Timeline.astro';
+import FanOut from '../../../components/diagrams/FanOut.astro';
 
 This page is a draft: it appears in `astro dev` and is left out of production builds. Each component below uses sample data from the M1 lesson specs in `docs/plan/learning-pathway.md`. Check each one in light and dark mode, at phone width, with the keyboard, and with reduced motion turned on.
 
@@ -431,5 +433,171 @@ This page is a draft: it appears in `astro dev` and is left out of production bu
 			},
 			tags: { 'repo/AGENTS.md': 'imported by CLAUDE.md' },
 		},
+	]}
+/>
+
+## Timeline
+
+### L1.4: lifecycle variant, three hook runs
+
+<Timeline
+	title="Where hooks fire in a session"
+	variant="lifecycle"
+	markers={[
+		{ id: 'start', label: 'SessionStart' },
+		{ id: 'prompt', label: 'UserPromptSubmit', blockable: true },
+		{ id: 'pre', label: 'PreToolUse', blockable: true },
+		{ id: 'perm', label: 'PermissionRequest', optional: true },
+		{ id: 'tool', label: 'tool runs' },
+		{ id: 'post', label: 'PostToolUse / PostToolUseFailure' },
+		{ id: 'more', label: '…', optional: true },
+		{ id: 'stop', label: 'Stop', blockable: true },
+		{ id: 'precompact', label: 'PreCompact', blockable: true, optional: true },
+		{ id: 'postcompact', label: 'PostCompact', optional: true },
+		{ id: 'end', label: 'SessionEnd' },
+	]}
+	steps={[
+		{ run: 'blocked', label: 'Claude asks to stage a secret', detail: 'The call reaches PreToolUse before any permission check.', at: 'pre', from: 'prompt', token: 'Bash: git add terraform.tfvars' },
+		{ run: 'blocked', label: 'The hook exits 2', detail: 'The tool never runs, in any permission mode.', at: 'pre', token: 'Bash: git add terraform.tfvars', tone: 'block', hook: { title: 'PreToolUse hook', text: 'exit 2' }, feedback: 'tfvars must never be committed' },
+		{ run: 'blocked', label: 'Claude adjusts', detail: 'Claude reads the reason and stages only safe files.', at: 'tool', from: 'pre', token: 'Bash: git add main.tf variables.tf', tone: 'pass' },
+		{ run: 'format', label: 'An edit passes', detail: 'Exit 0 means no objection; normal permissions still apply.', at: 'tool', from: 'pre', token: 'Edit modules/s3/main.tf', tone: 'pass' },
+		{ run: 'format', label: 'The formatter runs', detail: 'Hook output costs context only when it is returned.', at: 'post', token: 'Edit modules/s3/main.tf', hook: { title: 'PostToolUse hook', text: 'terraform fmt' }, chip: '+120 tokens of hook output' },
+		{ run: 'gate', label: 'The Stop gate fails', detail: 'Claude thought it was done; the gate sends it back for another turn.', at: 'stop', from: 'post', token: 'Claude finishes', tone: 'block', hook: { title: 'Stop hook: dbt parse fails', text: 'decision: block' }, feedback: 'dbt parse failed: fix the ref() in fct_orders before stopping', loopTo: 'pre', loopLabel: 'another turn' },
+		{ run: 'gate', label: 'The gate passes', detail: 'After the fix the hook exits 0 and the turn ends.', at: 'stop', token: 'Claude finishes', tone: 'pass', hook: { title: 'Stop hook', text: 'dbt parse passes', tone: 'green' } },
+	]}
+	notes={[
+		{ atStep: 2, text: 'PreToolUse runs before the permission check, so the block holds in every mode.' },
+		{ atStep: 5, text: 'PostToolUse cannot un-run a tool.', tone: 'warn' },
+	]}
+/>
+
+### L1.6: lanes variant, sessions and worktrees
+
+<Timeline
+	title="Sessions, branches, and worktrees"
+	variant="lanes"
+	git={{
+		branches: [
+			{ label: '.claude/worktrees/incremental-orders', sublabel: 'worktree-incremental-orders', tone: 'blue' },
+			{ label: '.claude/worktrees/dag-retries', sublabel: 'worktree-dag-retries', tone: 'amber', fadeAt: 5, note: 'gitignored files removed too' },
+		],
+	}}
+	lanes={[
+		{ id: 'a', label: 'Session A', sublabel: 'in worktree 1', tone: 'blue' },
+		{ id: 'a2', label: 'Session A′', sublabel: 'a copy of A', tone: 'purple' },
+		{ id: 'b', label: 'Session B', sublabel: 'in worktree 2', tone: 'amber' },
+		{ id: 'c', label: 'Session C', sublabel: 'main checkout', tone: 'green' },
+		{ id: 'c2', label: 'New session', sublabel: 'empty context', tone: 'green' },
+	]}
+	events={[
+		{ lane: 'a', at: 1, kind: 'marker', label: 'claude -w' },
+		{ lane: 'b', at: 1, kind: 'marker', label: 'claude -w' },
+		{ lane: 'a', at: 2, kind: 'fork', to: 'a2', label: '/branch try-merge-strategy', tag: 'new session ID' },
+		{ lane: 'c', at: 3, kind: 'end', to: 'c2', label: '/clear', tag: 'resumable' },
+		{ lane: 'b', at: 4, kind: 'prompt', label: 'keep or remove?', until: 5 },
+		{ lane: 'b', at: 5.3, kind: 'end', label: 'remove' },
+	]}
+	steps={[
+		{ label: 'Three sessions', detail: 'A and B each get a worktree; C stays in the main checkout.' },
+		{ label: 'A forks', detail: 'The copy gets its own ID; the original continues unchanged.' },
+		{ label: 'C clears', detail: 'The old conversation stays resumable; resuming keeps the same ID.' },
+		{ label: 'B exits', detail: 'The worktree holds work, so Claude Code asks.' },
+		{ label: 'B removes', detail: 'Worktrees isolate files, not shared state such as Terraform remote state.' },
+	]}
+/>
+
+### Extra marks: ticks, bars, levels, side panel
+
+<Timeline
+	title="Periodic ticks, request bars, and a bucket"
+	variant="lanes"
+	illustrative
+	legend={[{ tone: 'green', label: 'cache read' }, { tone: 'amber', label: 'cache write' }, { tone: 'blue', label: 'new input' }]}
+	lanes={[
+		{ id: 'loop', label: 'Self-paced /loop', tone: 'purple' },
+		{ id: 'req', label: 'Requests', tone: 'neutral' },
+		{ id: 'bucket', label: 'ITPM bucket', tone: 'blue' },
+	]}
+	events={[
+		{ lane: 'loop', at: 1, kind: 'tick', jitter: 0.1 },
+		{ lane: 'loop', at: 1.5, kind: 'tick', jitter: 0.18 },
+		{ lane: 'loop', at: 2, kind: 'tick', jitter: 0.06, label: 'PR quiet: 45 min' },
+		{ lane: 'loop', at: 3, kind: 'pass', label: 'met' },
+		{ lane: 'req', at: 1.1, kind: 'bar', dot: true, segments: [{ value: 60, tone: 'green', label: '60k cache read' }, { value: 5, tone: 'blue', label: '5k new' }] },
+		{ lane: 'req', at: 1.4, kind: 'bar', dot: true, segments: [{ value: 65, tone: 'green', label: '65k cache read' }, { value: 5, tone: 'blue', label: '5k new' }] },
+		{ lane: 'req', at: 2.2, kind: 'bar', label: 'cache miss', segments: [{ value: 75, tone: 'amber', label: '75k cache write' }] },
+		{ lane: 'bucket', at: 1, kind: 'level', value: 1 },
+		{ lane: 'bucket', at: 2, kind: 'level', value: 0.3 },
+		{ lane: 'bucket', at: 2.2, kind: 'block', label: '429' },
+		{ lane: 'bucket', at: 3, kind: 'level', value: 0.8 },
+		{ lane: 'bucket', at: 4, kind: 'level', value: 1 },
+	]}
+	sidePanel={{ title: '/usage' }}
+	steps={[
+		{ label: 'Morning', detail: 'Mostly cache reads.', panel: ['Cache read: 125k'] },
+		{ label: 'After lunch', detail: 'The cache expired and a burst hits the limit.', panel: ['Cache read: 125k', 'Cache write: 75k'] },
+		{ label: 'Refill', detail: 'The bucket refills continuously.', panel: ['Cache read: 125k', 'Cache write: 75k'] },
+	]}
+/>
+
+## FanOut
+
+### L1.5: basic variant, with and without subagents
+
+<FanOut
+	title="Survey 40 dbt models"
+	orchestrator={{ label: 'Main session', sublabel: 'Claude Code' }}
+	items={{ count: 40, label: 'dbt ls: 40 models' }}
+	workers={[
+		{ label: 'model-auditor #1', badges: ['haiku', 'low', 'Read/Grep/Glob'] },
+		{ label: 'model-auditor #2', badges: ['haiku', 'low', 'Read/Grep/Glob'] },
+		{ label: 'model-auditor #3', badges: ['haiku', 'low', 'Read/Grep/Glob'] },
+		{ label: 'model-auditor #4', badges: ['haiku', 'low', 'Read/Grep/Glob'] },
+	]}
+	summaryLabel="10-line summary"
+	result={{
+		label: 'Audit table',
+		columns: ['model', 'built as', 'tests'],
+		rows: [
+			['fct_orders', 'incremental', 'unique'],
+			['dim_users', 'table', 'none'],
+			['… 38 more', '', ''],
+		],
+	}}
+	child={{ label: 'log-reader', badges: ['haiku', 'Read/Grep'], meter: 30 }}
+	limits={{ concurrency: 20, depth: 3 }}
+	compareToggle={{}}
+	illustrative="illustrative meter values"
+	notes={[
+		{ atStep: 2, text: 'The result is only as good as the delegation prompt.', mode: 'with' },
+		{ atStep: 3, text: 'The workers’ reading never touches the main window; you pay tokens in each worker.', mode: 'with' },
+		{ atStep: 6, text: 'Same job, one window: every file the main session reads lands in its own context.', tone: 'warn' },
+	]}
+	steps={[
+		{ label: 'List the models', detail: 'Main runs dbt ls; 40 models to audit', action: 'gather', main: 8, without: { detail: 'The same list, in the same window' } },
+		{ label: 'Fan out', detail: 'Four batches of 10, each with a delegation prompt', action: 'fanOut', main: 10, workers: 6, without: { detail: 'Main starts reading the files itself', action: 'readMain', readItems: 15, main: 35 } },
+		{ label: 'Workers read', detail: 'Each worker fills its own window; main does not move', action: 'work', workers: [52, 61, 48, 57], without: { detail: 'All 40 files are now in the main window', action: 'readMain', main: 84 } },
+		{ label: 'Fan in', detail: 'Each worker returns only its summary', action: 'fanIn', main: 15, without: { detail: 'Nothing to send back; the reading is already in main' } },
+		{ label: 'Synthesize', detail: 'Main merges the four summaries into one table', action: 'synthesize', main: 17, without: { detail: 'Main writes the same table from a nearly full window', main: 88 } },
+		{ label: 'Without subagents', detail: 'The replay: all 40 files flow into the main window', action: 'readMain', main: 84, mode: 'without' },
+		{ label: 'Nesting and limits', detail: 'A worker can spawn its own child, within the depth and concurrency limits', action: 'nested' },
+	]}
+/>
+
+### Uneven split, no toggle, no result card
+
+<FanOut
+	title="Two reviewers, uneven batches"
+	orchestrator={{ label: 'Reviewer coordinator with a long name' }}
+	items={{ count: 9, label: '9 Terraform modules', split: [6, 3] }}
+	workers={[
+		{ label: 'module-auditor', badges: ['sonnet', 'medium', 'Read/Grep/Glob', 'read-only'], returns: '3 findings' },
+		{ label: 'security-reviewer', badges: ['opus', 'high'], returns: 'no findings', tone: 'purple' },
+	]}
+	steps={[
+		{ label: 'List', detail: 'Nine modules.', action: 'gather', main: 5 },
+		{ label: 'Fan out', detail: 'Six and three.', action: 'fanOut', workers: 4 },
+		{ label: 'Read', detail: 'Each in its own window.', action: 'work', workers: [40, 22] },
+		{ label: 'Fan in', detail: 'Two short reports.', action: 'fanIn', main: 9 },
 	]}
 />

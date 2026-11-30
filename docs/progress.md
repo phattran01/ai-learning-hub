@@ -14,3 +14,6 @@ Status values: `not started`, `in progress`, `done`.
 | L1.1 claude-md-and-memory | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M1) |
 | L1.2 plan-mode | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M1) |
 | L1.3 skills | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M1) |
+| L1.4 hooks | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M2) |
+| L1.5 subagents | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M2) |
+| L1.6 sessions-and-worktrees | 1 Claude Code workflows | not started | | | Built 2026-11-29 (M2) |

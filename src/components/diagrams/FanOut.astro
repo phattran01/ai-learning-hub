@@ -1,0 +1,760 @@
+---
+/**
+ * FanOut: an orchestrator hands items to N workers and collects their results
+ * (fan-out, fan-in). Every box has its own mini context meter, so the picture
+ * shows whose window the reading lands in. An optional toggle replays the same
+ * job without workers.
+ *
+ * Each step names an `action`, which decides what moves:
+ *   gather      items appear as dots in the tray above the main node
+ *   fanOut      the dots split into groups and fly to the workers
+ *   work        workers read their items (the dots change colour)
+ *   fanIn       each worker sends back a summary chip
+ *   synthesize  the chips merge and the result card appears
+ *   nested      the child worker (prop `child`) appears under its parent
+ *   readMain    the dots fly into the main node (for the without-workers run)
+ *   hold        nothing moves
+ * Meter values are percentages, 0 to 100, and carry forward from the previous
+ * step of the same run when left out.
+ *
+ * The toggle: with `compareToggle`, a step's `without` block is what that step
+ * shows in "without" mode. A step with no `without` block always shows the
+ * "with" picture. A step with `mode: 'without'` always shows the "without"
+ * picture and replays it from the start, so autoplay can include it.
+ *
+ * Usage in MDX:
+ *   import FanOut from '../../../../components/diagrams/FanOut.astro';
+ *   <FanOut
+ *     title="Audit 40 models"
+ *     orchestrator={{ label: 'Main session' }}
+ *     items={{ count: 40, label: '40 models' }}
+ *     workers={[
+ *       { label: 'auditor #1', badges: ['haiku', 'low'] },
+ *       { label: 'auditor #2', badges: ['haiku', 'low'] },
+ *     ]}
+ *     summaryLabel="10-line summary"
+ *     result={{ label: 'Audit table' }}
+ *     limits={{ concurrency: 20, depth: 3 }}
+ *     compareToggle={{}}
+ *     illustrative
+ *     steps={[
+ *       { label: 'List', detail: '...', action: 'gather', main: 8, without: { detail: '...' } },
+ *       { label: 'Fan out', detail: '...', action: 'fanOut', workers: 6, without: { detail: '...', action: 'readMain', main: 75 } },
+ *     ]}
+ *   />
+ *
+ * Planned, not built yet: `variant="pipeline"` (phases, queue, per-worker cost
+ * bars; L1.7, L4.8), `variant="eval"` (with/without arms, grader chips; L3.6),
+ * and the guard shield and budget meter (L2.7).
+ */
+import DiagramControls from './DiagramControls.astro';
+import { sentence, textWidth, wrapText, type Tone } from './layout';
+
+type Action = 'gather' | 'fanOut' | 'work' | 'fanIn' | 'synthesize' | 'nested' | 'readMain' | 'hold';
+type Mode = 'with' | 'without';
+interface Worker {
+	/** Box title, e.g. "model-auditor #1" (about 24 characters). */
+	label: string;
+	/** Small chips under the title, e.g. ['haiku', 'low', 'Read/Grep/Glob']. They wrap onto more rows. */
+	badges?: string[];
+	/** Text of this worker's summary chip. Defaults to `summaryLabel`. */
+	returns?: string;
+	/** Colour family. Defaults to blue. */
+	tone?: Tone;
+}
+interface Scene {
+	/** What moves in this step. Defaults to 'hold'. */
+	action?: Action;
+	/** Main meter fill after this step, 0 to 100. Carries forward when omitted. */
+	main?: number;
+	/** Worker meter fill after this step: one number for all workers, or one per worker. Carries forward. */
+	workers?: number | number[];
+	/** With action 'readMain': how many items the main node has read by the end of the step. Defaults to all. */
+	readItems?: number;
+	/** Number for the "running n / limit" counter. Defaults to the workers (plus the child) busy in this step. */
+	running?: number;
+}
+interface WithoutScene extends Scene {
+	/** What happens at this step when no workers are used (goes in the details list). */
+	detail: string;
+}
+interface Step extends Scene {
+	label: string;
+	/** Text for the details list. */
+	detail: string;
+	/** Set only on a step that must always show the "without" run. */
+	mode?: 'without';
+	/** What this step shows in "without" mode. A 'gather' or 'synthesize' action is inherited; others default to 'hold'. */
+	without?: WithoutScene;
+}
+interface Note {
+	/** 1-based step number. */
+	atStep: number;
+	text: string;
+	tone?: 'info' | 'warn';
+	/** Show only in this mode. Defaults to both. */
+	mode?: Mode;
+}
+interface Props {
+	title: string;
+	steps: Step[];
+	/** The node that hands out the work. `start` is its meter before step 1 (default 0). */
+	orchestrator: { label: string; sublabel?: string; start?: number };
+	/** One to about six workers, drawn top to bottom. */
+	workers: Worker[];
+	/** The work being split. Up to 60 dots are drawn; `label` should state the real count. `split` is items per worker (default: even). */
+	items?: { count: number; label: string; split?: number[] };
+	/** Text on each worker's summary chip (about 24 characters). */
+	summaryLabel?: string;
+	/** Card shown after 'synthesize'. The rows are sample data: up to 4 rows of up to 3 short cells. */
+	result?: { label: string; columns?: string[]; rows?: string[][] };
+	/** A worker spawned by a worker, shown by action 'nested'. `parent` is a 0-based worker index (default: the last); `layer` defaults to 2; `meter` is its fill. */
+	child?: { label: string; badges?: string[]; parent?: number; meter?: number; layer?: number };
+	/** `concurrency` draws the "running n / limit N" counter; `depth` draws "layer n of N" on the child. */
+	limits?: { concurrency?: number; depth?: number };
+	/** Adds the with/without buttons; pass {} for the default texts. `label` names the button group. */
+	compareToggle?: { label?: string; withLabel?: string; withoutLabel?: string };
+	notes?: Note[];
+	/** Label the meter values as illustrative; a string replaces the default wording. Defaults to true. */
+	illustrative?: boolean | string;
+	/** Short word beside each meter. Defaults to "context". */
+	meterLabel?: string;
+	stepMs?: number;
+	/** Only 'basic' is implemented. */
+	variant?: 'basic';
+}
+
+const {
+	title,
+	steps,
+	orchestrator,
+	workers,
+	items,
+	summaryLabel = 'summary',
+	result,
+	child,
+	limits = {},
+	compareToggle,
+	notes = [],
+	illustrative = true,
+	meterLabel = 'context',
+	stepMs = 3600,
+} = Astro.props;
+
+const withLabel = compareToggle?.withLabel ?? 'With subagents';
+const withoutLabel = compareToggle?.withoutLabel ?? 'Without subagents';
+const illustrativeText = illustrative === true ? 'illustrative meter values' : illustrative || '';
+
+// ---- Scenes: replay both runs at build time, so the browser only tweens between states.
+interface State {
+	dots: 'hidden' | 'tray' | 'split' | 'main';
+	inMain: number;
+	read: number;
+	chips: 'none' | 'stack' | 'merged';
+	result: number;
+	child: number;
+	main: number;
+	workers: number[];
+	childMeter: number;
+	running: number;
+	busy: boolean;
+	links: boolean;
+	focus: number;
+}
+interface Frame {
+	from: State;
+	to: State;
+}
+const nDots = Math.min(60, Math.max(0, items?.count ?? 0));
+const initial: State = {
+	dots: 'hidden',
+	inMain: 0,
+	read: 0,
+	chips: 'none',
+	result: 0,
+	child: 0,
+	main: orchestrator.start ?? 0,
+	workers: workers.map(() => 0),
+	childMeter: 0,
+	running: 0,
+	busy: false,
+	links: false,
+	focus: 0,
+};
+const advance = (prev: State, scene: Scene): State => {
+	const next: State = { ...prev, child: 0, childMeter: 0, running: 0, busy: false, links: false, focus: 0.5 };
+	switch (scene.action ?? 'hold') {
+		case 'gather':
+			Object.assign(next, { dots: 'tray', inMain: 0, read: 0, focus: 0 });
+			break;
+		case 'fanOut':
+			Object.assign(next, { dots: 'split', read: 0, links: true, busy: true, focus: 1 });
+			break;
+		case 'work':
+			Object.assign(next, { dots: 'split', read: 1, busy: true, focus: 1 });
+			break;
+		case 'fanIn':
+			Object.assign(next, { chips: 'stack', links: true });
+			break;
+		case 'synthesize':
+			Object.assign(next, { chips: prev.chips === 'none' ? 'none' : 'merged', result: 1, focus: 0 });
+			break;
+		case 'nested':
+			Object.assign(next, { child: child ? 1 : 0, childMeter: child?.meter ?? 0, busy: true, focus: 1 });
+			break;
+		case 'readMain': {
+			const share = items && items.count > 0 ? (scene.readItems ?? items.count) / items.count : 1;
+			Object.assign(next, { dots: 'main', inMain: Math.round(share * nDots), read: 1, focus: 0 });
+			break;
+		}
+	}
+	if (scene.main !== undefined) next.main = scene.main;
+	if (scene.workers !== undefined) {
+		const w = scene.workers;
+		next.workers = workers.map((_, i) => (Array.isArray(w) ? (w[i] ?? 0) : w));
+	}
+	next.running = scene.running ?? (next.busy ? workers.length + next.child : 0);
+	return next;
+};
+const replay = (mode: Mode): (Frame | null)[] => {
+	let prev = initial;
+	return steps.map((s) => {
+		if (mode === 'with' && s.mode === 'without') return null;
+		if (mode === 'without' && s.mode !== 'without' && !s.without) return null;
+		const pinned = s.mode === 'without';
+		let scene: Scene = s;
+		if (mode === 'without' && !pinned) {
+			const inherited: Scene =
+				s.action === 'gather' ? { action: 'gather', main: s.main } : s.action === 'synthesize' ? { action: 'synthesize' } : {};
+			scene = { ...inherited, ...s.without };
+		}
+		// A pinned step replays its whole run: start with the items listed but unread.
+		const from: State = pinned ? { ...initial, dots: 'tray', main: steps[0]?.main ?? initial.main } : prev;
+		const to = advance(from, scene);
+		prev = to;
+		return { from, to };
+	});
+};
+const runs = { with: replay('with'), without: replay('without') };
+const withMainPeak = Math.max(0, ...runs.with.map((f) => f?.to.main ?? 0));
+const anyMainRead = [...runs.with, ...runs.without].some((f) => f?.to.dots === 'main');
+
+// ---- Layout
+const W = 680;
+const pad = 8;
+const mainW = 212;
+const mainR = pad + mainW;
+const workX = 404;
+const workW = W - pad - workX;
+const badgeSize = 11;
+
+const badgeRows = (badges: string[], maxW: number) => {
+	const out: { text: string; x: number; row: number; w: number }[] = [];
+	let x = 0;
+	let row = 0;
+	for (const text of badges) {
+		const w = Math.min(maxW, textWidth(text, badgeSize) + 16);
+		if (x > 0 && x + w > maxW) {
+			x = 0;
+			row += 1;
+		}
+		out.push({ text, x, row, w });
+		x += w + 5;
+	}
+	return { out, rows: badges.length ? row + 1 : 0 };
+};
+
+// Which worker owns each dot.
+const split = items?.split ?? workers.map((_, i) => Math.floor(nDots / workers.length) + (i < nDots % workers.length ? 1 : 0));
+const splitTotal = split.reduce((a, b) => a + b, 0) || 1;
+const owner: number[] = [];
+let splitSoFar = 0;
+workers.forEach((_, w) => {
+	splitSoFar += split[w] ?? 0;
+	const end = w === workers.length - 1 ? nDots : Math.round((splitSoFar / splitTotal) * nDots);
+	while (owner.length < end) owner.push(w);
+});
+const ownCount = workers.map((_, w) => owner.filter((o) => o === w).length);
+const dotGap = 8;
+const groupCols = Math.max(1, Math.ceil(Math.max(0, ...ownCount) / 2));
+const groupW = nDots > 0 ? groupCols * dotGap + 8 : 0;
+
+const counterH = limits.concurrency !== undefined ? 32 : 0;
+const childParent = child ? Math.min(workers.length - 1, Math.max(0, child.parent ?? workers.length - 1)) : -1;
+const childX = workX + 34;
+const childW = workW - 34;
+const childH = 62;
+let wy = counterH + 6;
+const boxes = workers.map((w, i) => {
+	const b = badgeRows(w.badges ?? [], workW - 20);
+	const h = 34 + b.rows * 22 + 22;
+	const box = { ...w, y: wy, h, badges: b.out, cy: wy + h / 2, meterY: wy + 34 + b.rows * 22 + 4, tone: w.tone ?? ('blue' as Tone) };
+	wy += h + 10;
+	if (i === childParent) wy += childH + 10;
+	return box;
+});
+const childY = child ? boxes[childParent].y + boxes[childParent].h + 10 : 0;
+const depthText = child ? `layer ${child.layer ?? 2}${limits.depth !== undefined ? ` of ${limits.depth}` : ''}` : '';
+const depthW = textWidth(depthText, badgeSize) + 18;
+
+const trayCols = 20;
+const trayGap = 9.6;
+const trayRows = Math.ceil(nDots / trayCols);
+const trayH = items ? 32 + trayRows * 10 : 0;
+const mainLines = wrapText(orchestrator.label, 24, 2);
+const mainSub = orchestrator.sublabel ? wrapText(orchestrator.sublabel, 30, 1) : [];
+const mainHead = 14 + mainLines.length * 17 + mainSub.length * 15;
+const compareH = compareToggle ? 18 : 0;
+const mainH = mainHead + 40 + compareH + (anyMainRead ? trayRows * 10 + 4 : 0);
+const rows = (result?.rows ?? []).slice(0, 4);
+const cols = Math.min(3, Math.max(result?.columns?.length ?? 0, 0, ...rows.map((r) => r.length)));
+const resultH = result ? 32 + (result.columns ? 18 : 0) + rows.length * 17 + (cols ? 2 : 0) : 0;
+const colGap = 20;
+const columnH = trayH + mainH + resultH + (items ? colGap : 0) + (result ? colGap : 0);
+const H = Math.max(wy, columnH + 16) + 2;
+const edge = Math.max(6, (H - columnH) / 4);
+const trayBottom = items ? edge + trayH : 0;
+const trayY = edge;
+const resultY = result ? H - resultH - edge : H;
+const mainTop = trayBottom + (resultY - trayBottom - mainH) / 2;
+const mainCy = mainTop + mainH / 2;
+const mainMeterY = mainTop + mainHead + 20;
+const meterX = pad + 12;
+const meterW = mainW - 24;
+const workerMeterW = workW - 110;
+const childMeterW = childW - 110;
+const colW = cols ? meterW / cols : 0;
+const cell = (t: string) => wrapText(t, Math.max(4, Math.floor(colW / 5.6)), 1)[0] ?? '';
+const compareX = meterX + (Math.min(100, withMainPeak) / 100) * meterW;
+
+// Dot positions: [tray x, y, worker x, y, main x, y].
+const seen = workers.map(() => 0);
+const dots = owner.map((w, i) => {
+	const k = seen[w]++;
+	const tx = meterX + 3 + (i % trayCols) * trayGap;
+	const row = Math.floor(i / trayCols);
+	return {
+		w,
+		k,
+		p: [
+			tx,
+			trayY + 33 + row * 10,
+			workX + 14 + (k % groupCols) * dotGap,
+			boxes[w].y + 14 + Math.floor(k / groupCols) * dotGap,
+			tx,
+			mainMeterY + 24 + compareH + row * 10,
+		].map((n) => +n.toFixed(1)),
+	};
+});
+
+// Chip positions: [at the worker x, y, stacked beside the main node x, y, in the result card x, y].
+const chipH = 22;
+const chips = boxes.map((b, i) => {
+	const text = wrapText(b.returns ?? summaryLabel, 24, 1)[0] ?? '';
+	const w = textWidth(text, 11) + 18;
+	const stackY = mainCy + (i - (boxes.length - 1) / 2) * (chipH + 8);
+	const endY = result ? resultY + resultH / 2 : mainCy;
+	return {
+		text,
+		w,
+		p: [workX - w / 2 - 8, b.cy, mainR + w / 2 + 12, stackY, pad + mainW / 2, endY].map((n) => +n.toFixed(1)),
+	};
+});
+
+// ---- Text equivalent
+const workerText = (vals: number[]) =>
+	vals.every((v) => v === vals[0]) ? `each worker ${vals[0]}%` : vals.map((v, i) => `${workers[i].label} ${v}%`).join(', ');
+const meterText = (f: Frame | null, mode: Mode) => {
+	if (!f) return '';
+	const s = f.to;
+	const parts = [`${orchestrator.label} ${s.main}%`];
+	if (mode === 'with' && s.workers.some((v) => v > 0)) parts.push(workerText(s.workers));
+	if (child && s.child) parts.push(`${child.label} ${s.childMeter}%`);
+	const run = limits.concurrency !== undefined && s.running > 0 ? ` Running ${s.running}, limit ${limits.concurrency}.` : '';
+	const nest = child && s.child ? ` ${child.label} (${[...(child.badges ?? []), depthText].join(', ')}) runs under ${workers[childParent].label}.` : '';
+	return ` Meters${illustrative ? ' (illustrative)' : ''}: ${parts.join(', ')}.${run}${nest}`;
+};
+const resultText =
+	result && rows.length
+		? ` ${result.label}: ${rows
+				.map((r) => r.slice(0, cols).map((c, i) => (c && i > 0 && result.columns?.[i] ? `${result.columns[i]}: ${c}` : c)).filter(Boolean).join(', '))
+				.join('; ')}.`
+		: '';
+const drawingText = `${title}: ${orchestrator.label} and ${workers.length} workers: ${workers
+	.map((w) => (w.badges?.length ? `${w.label} (${w.badges.join(', ')})` : w.label))
+	.join('; ')}. The list below describes each step.`;
+---
+
+<figure
+	class="diagram fan-out not-content"
+	data-step-ms={stepMs}
+	data-count={steps.length}
+	data-runs={JSON.stringify(runs)}
+	data-dots={JSON.stringify(dots)}
+	data-chips={JSON.stringify(chips.map((c) => c.p))}
+	data-meter-w={meterW}
+	data-worker-meter-w={workerMeterW}
+	data-child-meter-w={childMeterW}
+	data-limit={limits.concurrency}
+>
+	<figcaption class="diagram-title">{title}</figcaption>
+	{illustrativeText && <span class="diagram-tag">{illustrativeText}</span>}
+	{
+		compareToggle && (
+			<div class="fan-toggle" role="group" aria-label={compareToggle.label ?? 'Compare with and without subagents'}>
+				<button type="button" data-mode="with" aria-pressed="true">
+					{withLabel}
+				</button>
+				<button type="button" data-mode="without" aria-pressed="false">
+					{withoutLabel}
+				</button>
+			</div>
+		)
+	}
+	<div class="fan-scroll" role="region" aria-label={`${title} (drawing)`} tabindex="0">
+		<svg viewBox={`0 0 ${W} ${H.toFixed(1)}`} role="img" aria-label={drawingText}>
+			{boxes.map((b) => (
+				<path
+					class="fan-link"
+					d={`M ${mainR} ${mainCy} C ${mainR + 90} ${mainCy}, ${workX - 90} ${b.cy}, ${workX} ${b.cy}`}
+				/>
+			))}
+			{
+				child && (
+					<path
+						class="fan-child-link fan-child-part"
+						d={`M ${workX + 16} ${boxes[childParent].y + boxes[childParent].h} V ${childY + childH / 2} H ${childX}`}
+					/>
+				)
+			}
+			{
+				chips.map((c) => (
+					<g class="fan-chip tone-green" opacity="0">
+						<rect x={-c.w / 2} y={-chipH / 2} width={c.w} height={chipH} rx={chipH / 2} />
+						<text text-anchor="middle" dominant-baseline="central">{c.text}</text>
+					</g>
+				))
+			}
+			{
+				items && (
+					<g class="fan-tray">
+						<rect x={pad} y={trayY} width={mainW} height={trayH} rx="8" />
+						<text class="fan-small" x={meterX} y={trayY + 19}>{wrapText(items.label, 30, 1)[0]}</text>
+					</g>
+				)
+			}
+			<g class="fan-main tone-accent">
+				<rect class="fan-box" x={pad} y={mainTop} width={mainW} height={mainH} rx="10" />
+				{
+					mainLines.map((line, i) => (
+						<text class="fan-title" x={meterX} y={mainTop + 24 + i * 17}>{line}</text>
+					))
+				}
+				{
+					mainSub.map((line) => (
+						<text class="fan-small" x={meterX} y={mainTop + 23 + mainLines.length * 17}>{line}</text>
+					))
+				}
+				<text class="fan-small" x={meterX} y={mainMeterY - 6}>{meterLabel}</text>
+				<text class="fan-small fan-main-num" x={meterX + meterW} y={mainMeterY - 6} text-anchor="end"></text>
+				<rect class="fan-track" x={meterX} y={mainMeterY} width={meterW} height="12" rx="3" />
+				<rect class="fan-fill fan-main-fill" x={meterX} y={mainMeterY} width="0" height="12" rx="3" />
+				{
+					compareToggle && (
+						<g class="fan-compare">
+							<line x1={compareX} y1={mainMeterY - 2} x2={compareX} y2={mainMeterY + 16} />
+							<text class="fan-small" x={meterX} y={mainMeterY + 29}>
+								{wrapText(`${withLabel}: ${withMainPeak}%`, 30, 1)[0]}
+							</text>
+						</g>
+					)
+				}
+			</g>
+			{
+				result && (
+					<g class="fan-result tone-green">
+						<rect class="fan-box" x={pad} y={resultY} width={mainW} height={resultH} rx="8" />
+						<text class="fan-title" x={meterX} y={resultY + 21}>{wrapText(result.label, 24, 1)[0]}</text>
+						{result.columns?.slice(0, cols).map((c, i) => (
+							<text class="fan-cell-head" x={meterX + i * colW} y={resultY + 40}>{cell(c)}</text>
+						))}
+						{result.columns && <line class="fan-rule" x1={meterX} y1={resultY + 46} x2={meterX + meterW} y2={resultY + 46} />}
+						{rows.map((r, j) =>
+							r.slice(0, cols).map((c, i) => (
+								<text x={meterX + i * colW} y={resultY + (result.columns ? 61 : 41) + j * 17}>{cell(c)}</text>
+							))
+						)}
+					</g>
+				)
+			}
+			{
+				limits.concurrency !== undefined && (
+					<g class="fan-counter">
+						<rect x={workX} y="4" width={workW} height="24" rx="12" />
+						<text x={workX + workW / 2} y="16" text-anchor="middle" dominant-baseline="central">
+							running 0 / limit {limits.concurrency}
+						</text>
+					</g>
+				)
+			}
+			{
+				boxes.map((b) => (
+					<g class={`fan-worker tone-${b.tone}`}>
+						<rect class="fan-box" x={workX} y={b.y} width={workW} height={b.h} rx="8" />
+						<text class="fan-title" x={workX + 10 + groupW} y={b.y + 22}>
+							{wrapText(b.label, Math.floor((workW - groupW - 20) / 7.3), 1)[0]}
+						</text>
+						{b.badges.map((bd) => (
+							<g class="fan-badge">
+								<rect x={workX + 10 + bd.x} y={b.y + 34 + bd.row * 22} width={bd.w} height="18" rx="9" />
+								<text x={workX + 10 + bd.x + bd.w / 2} y={b.y + 43 + bd.row * 22} text-anchor="middle" dominant-baseline="central">
+									{bd.text}
+								</text>
+							</g>
+						))}
+						<text class="fan-small" x={workX + 10} y={b.meterY + 9}>{meterLabel}</text>
+						<rect class="fan-track" x={workX + 60} y={b.meterY} width={workerMeterW} height="10" rx="3" />
+						<rect class="fan-fill fan-worker-fill" x={workX + 60} y={b.meterY} width="0" height="10" rx="3" />
+						<text class="fan-small fan-worker-num" x={workX + workW - 10} y={b.meterY + 9} text-anchor="end"></text>
+					</g>
+				))
+			}
+			{
+				child && (
+					<g class="fan-child fan-child-part tone-purple">
+						<rect class="fan-box" x={childX} y={childY} width={childW} height={childH} rx="8" />
+						<text class="fan-title" x={childX + 10} y={childY + 19}>
+							{wrapText(child.label, Math.floor((childW - depthW - 30) / 7.3), 1)[0]}
+						</text>
+						<g class="fan-depth">
+							<rect x={childX + childW - depthW - 8} y={childY + 6} width={depthW} height="18" rx="4" />
+							<text x={childX + childW - depthW / 2 - 8} y={childY + 15} text-anchor="middle" dominant-baseline="central">
+								{depthText}
+							</text>
+						</g>
+						<text class="fan-small" x={childX + 10} y={childY + 36}>
+							{wrapText((child.badges ?? []).join(' · '), 34, 1)[0]}
+						</text>
+						<text class="fan-small" x={childX + 10} y={childY + 54}>{meterLabel}</text>
+						<rect class="fan-track" x={childX + 60} y={childY + 45} width={childMeterW} height="10" rx="3" />
+						<rect class="fan-fill fan-child-fill" x={childX + 60} y={childY + 45} width="0" height="10" rx="3" />
+						<text class="fan-small fan-child-num" x={childX + childW - 10} y={childY + 54} text-anchor="end"></text>
+					</g>
+				)
+			}
+			{dots.map(() => <circle class="fan-dot" r="3.2" opacity="0" />)}
+		</svg>
+	</div>
+	{
+		notes.length > 0 && (
+			<div class="diagram-notes" aria-hidden="true">
+				{notes.map((n) => (
+					<p class={`diagram-note note-${n.tone ?? 'info'}`} data-note-step={n.atStep - 1} data-note-mode={n.mode}>
+						{n.text}
+					</p>
+				))}
+			</div>
+		)
+	}
+	<DiagramControls labels={steps.map((s) => s.label)} />
+	<ol class="diagram-details">
+		{
+			steps.map((s, i) => {
+				const ownMode: Mode = s.mode ?? 'with';
+				return (
+					<li>
+						<strong>{sentence(s.label)}</strong> {sentence(s.detail)}
+						{meterText(runs[ownMode][i], ownMode)}
+						{s.action === 'synthesize' && resultText}
+						{notes
+							.filter((n) => n.atStep - 1 === i && (n.mode ?? ownMode) === ownMode)
+							.map((n) => <span> Note: {sentence(n.text)}</span>)}
+						{s.without && s.mode !== 'without' && (
+							<span class="fan-detail-without">
+								<em>{withoutLabel}:</em> {sentence(s.without.detail)}
+								{meterText(runs.without[i], 'without')}
+								{notes
+									.filter((n) => n.atStep - 1 === i && n.mode === 'without')
+									.map((n) => <span> Note: {sentence(n.text)}</span>)}
+							</span>
+						)}
+					</li>
+				);
+			})
+		}
+	</ol>
+</figure>
+
+<script>
+	import { createStepPlayer, prefersReducedMotion } from './stepPlayer';
+
+	type Mode = 'with' | 'without';
+	interface State {
+		dots: 'hidden' | 'tray' | 'split' | 'main';
+		inMain: number;
+		read: number;
+		chips: 'none' | 'stack' | 'merged';
+		result: number;
+		child: number;
+		main: number;
+		workers: number[];
+		childMeter: number;
+		running: number;
+		busy: boolean;
+		links: boolean;
+		focus: number;
+	}
+	interface Frame {
+		from: State;
+		to: State;
+	}
+
+	const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+	const ease = (p: number) => (p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2);
+	const mix = (a: number, b: number, p: number) => a + (b - a) * p;
+	/** The share of a step spent moving; the rest holds the end state still. */
+	const MOVE = 0.7;
+
+	for (const fig of document.querySelectorAll<HTMLElement>('.fan-out')) {
+		const runs = JSON.parse(fig.dataset.runs!) as Record<Mode, (Frame | null)[]>;
+		const dots = JSON.parse(fig.dataset.dots!) as { w: number; k: number; p: number[] }[];
+		const chipPos = JSON.parse(fig.dataset.chips!) as number[][];
+		const meterW = Number(fig.dataset.meterW);
+		const workerMeterW = Number(fig.dataset.workerMeterW);
+		const childMeterW = Number(fig.dataset.childMeterW);
+		const all = <T extends Element>(sel: string) => [...fig.querySelectorAll<T>(sel)];
+		const dotEls = all<SVGCircleElement>('.fan-dot');
+		const chipEls = all<SVGGElement>('.fan-chip');
+		const linkEls = all<SVGPathElement>('.fan-link');
+		const workerEls = all<SVGGElement>('.fan-worker');
+		const workerFills = all<SVGRectElement>('.fan-worker-fill');
+		const workerNums = all<SVGTextElement>('.fan-worker-num');
+		const childEls = all<SVGElement>('.fan-child-part');
+		const noteEls = all<HTMLElement>('.diagram-note');
+		const modeBtns = all<HTMLButtonElement>('.fan-toggle button');
+		const resultEl = fig.querySelector<SVGGElement>('.fan-result');
+		const counter = fig.querySelector<SVGTextElement>('.fan-counter text');
+		const scroller = fig.querySelector<HTMLElement>('.fan-scroll')!;
+		const mainFill = fig.querySelector<SVGRectElement>('.fan-main-fill');
+		const mainNum = fig.querySelector<SVGTextElement>('.fan-main-num');
+		const childFill = fig.querySelector<SVGRectElement>('.fan-child-fill');
+		const childNum = fig.querySelector<SVGTextElement>('.fan-child-num');
+		const groupSize = workerEls.map((_, w) => dots.filter((d) => d.w === w).length);
+
+		let wanted: Mode = 'with';
+		let step = 0;
+		let drawn = '';
+
+		/** The mode a step can show: the chosen one when the step has it. */
+		const modeFor = (i: number): Mode => (runs[wanted][i] ? wanted : wanted === 'with' ? 'without' : 'with');
+
+		const setMeter = (fill: SVGRectElement | null, num: SVGTextElement | null, v: number, w: number) => {
+			fill?.setAttribute('width', (clamp01(v / 100) * w).toFixed(1));
+			if (num) num.textContent = `${Math.round(v)}%`;
+		};
+
+		const dotAt = (s: State, i: number): [number, number, number] => {
+			const p = dots[i].p;
+			if (s.dots === 'split') return [p[2], p[3], 1];
+			if (s.dots === 'main' && i < s.inMain) return [p[4], p[5], 1];
+			return [p[0], p[1], s.dots === 'hidden' ? 0 : 1];
+		};
+		const chipAt = (s: State, i: number): [number, number] => {
+			const p = chipPos[i];
+			return s.chips === 'stack' ? [p[2], p[3]] : s.chips === 'merged' ? [p[4], p[5]] : [p[0], p[1]];
+		};
+
+		const draw = ({ from, to }: Frame, p: number) => {
+			dotEls.forEach((el, i) => {
+				const d = dots[i];
+				const q = ease(clamp01((p - (0.45 * i) / dots.length) / 0.55));
+				const [ax, ay, ao] = dotAt(from, i);
+				const [bx, by, bo] = dotAt(to, i);
+				// Dots bound for a worker bend through the gap between the columns, not over the boxes.
+				const toWorker = to.dots === 'split' && from.dots !== 'split';
+				const c1 = toWorker ? [ax + 120, ay] : [mix(ax, bx, 0.33), mix(ay, by, 0.33)];
+				const c2 = toWorker ? [bx - 110, by] : [mix(ax, bx, 0.67), mix(ay, by, 0.67)];
+				const u = 1 - q;
+				const at = (k: 0 | 1, a: number, b: number) => u ** 3 * a + 3 * u * u * q * c1[k] + 3 * u * q * q * c2[k] + q ** 3 * b;
+				el.setAttribute('cx', at(0, ax, bx).toFixed(1));
+				el.setAttribute('cy', at(1, ay, by).toFixed(1));
+				el.setAttribute('opacity', mix(ao, bo, q).toFixed(2));
+				// Read items change colour: one by one at a worker, or on arrival in the main node.
+				const read =
+					to.dots === 'main'
+						? (from.dots === 'main' && i < from.inMain) || (i < to.inMain && q >= 1)
+						: to.read === 1 && (from.read === 1 || p >= (d.k + 1) / groupSize[d.w]);
+				el.classList.toggle('read', read);
+			});
+			chipEls.forEach((el, i) => {
+				const lag = 0.08;
+				const q = ease(clamp01((p - i * lag) / (1 - lag * (chipEls.length - 1))));
+				const [ax, ay] = chipAt(from, i);
+				const [bx, by] = chipAt(to, i);
+				el.setAttribute('transform', `translate(${mix(ax, bx, q).toFixed(1)} ${mix(ay, by, q).toFixed(1)})`);
+				let show = 0;
+				if (to.chips === 'stack') show = from.chips === 'stack' ? 1 : clamp01(q * 6);
+				else if (to.chips === 'merged' && from.chips === 'stack') show = clamp01((1 - q) * 4);
+				el.setAttribute('opacity', show.toFixed(2));
+			});
+			setMeter(mainFill, mainNum, mix(from.main, to.main, p), meterW);
+			workerFills.forEach((fill, i) => setMeter(fill, workerNums[i], mix(from.workers[i], to.workers[i], p), workerMeterW));
+			setMeter(childFill, childNum, mix(from.childMeter, to.childMeter, p), childMeterW);
+			resultEl?.classList.toggle('shown', to.result === 1 && (from.result === 1 || p > 0.75));
+			childEls.forEach((el) => el.classList.toggle('shown', to.child === 1));
+			linkEls.forEach((el) => el.classList.toggle('active', to.links));
+			workerEls.forEach((el) => el.classList.toggle('busy', to.busy));
+			if (counter) counter.textContent = `running ${to.running} / limit ${fig.dataset.limit}`;
+		};
+
+		const applyMode = () => {
+			const mode = modeFor(step);
+			fig.classList.toggle('mode-without', mode === 'without');
+			for (const b of modeBtns) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+			for (const n of noteEls) {
+				n.classList.toggle('active', Number(n.dataset.noteStep) === step && (!n.dataset.noteMode || n.dataset.noteMode === mode));
+			}
+			// On narrow screens the drawing scrolls; keep the part that changes in view.
+			const focus = runs[mode][step]?.to.focus ?? 0;
+			scroller.scrollTo({
+				left: focus * (scroller.scrollWidth - scroller.clientWidth),
+				behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+			});
+		};
+
+		const player = createStepPlayer(fig, {
+			count: Number(fig.dataset.count),
+			onStep: (i) => {
+				step = i;
+				applyMode();
+			},
+			onFrame: (t, playing) => {
+				const frac = t - Math.floor(t);
+				// A step picked by hand (paused, frac 0) shows its end state; pausing mid-step freezes the motion.
+				const still = prefersReducedMotion() || (!playing && frac === 0);
+				const p = still ? 1 : clamp01(frac / MOVE);
+				const mode = modeFor(step);
+				const key = `${step}|${mode}|${p.toFixed(4)}`;
+				const frame = runs[mode][step];
+				if (key === drawn || !frame) return;
+				drawn = key;
+				draw(frame, p);
+			},
+		});
+
+		for (const b of modeBtns) {
+			b.addEventListener('click', () => {
+				wanted = b.dataset.mode as Mode;
+				const wasPlaying = player.playing;
+				// While playing, replay the chosen run from its first step. While paused, stay on
+				// the step unless it cannot show that run.
+				if (wasPlaying || !runs[wanted][step]) {
+					const first = runs[wanted].findIndex(Boolean);
+					if (first >= 0) player.jumpTo(first);
+					if (wasPlaying) player.setPlaying(true);
+				}
+				applyMode();
+			});
+		}
+	}
+</script>

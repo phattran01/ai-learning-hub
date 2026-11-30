@@ -1,0 +1,393 @@
+---
+title: Subagents
+description: Know what a subagent is, when it pays off, how to define one, and how fan-out, forks, background runs, and nesting behave.
+sidebar:
+  order: 5
+---
+
+import FanOut from '../../../../components/diagrams/FanOut.astro';
+
+**Time:** about 120 minutes · **Prerequisites:** [The context window](../../foundations/context-window/), [Models and effort levels](../../foundations/models-and-effort/), [Skills](../skills/)
+
+A subagent is a second Claude with its own context window that does one task and reports back. This lesson covers what it knows when it starts, what comes back, how to define one, and when it costs more than it saves.
+
+## Objectives
+
+By the end you can:
+
+1. Explain what a subagent gets at startup and what returns to your session.
+2. Write a custom subagent with restricted tools, model, and effort.
+3. Decide when to use a subagent and when to stay in the main conversation, including the cost.
+4. Fan work out to several subagents and fan the results back in.
+
+## Fan out, fan in
+
+The main session splits 40 dbt models between four read-only auditors, then merges four short reports. Every box has its own context meter, so you can see whose window the reading lands in. Use the buttons to compare with the same job done without subagents.
+
+<FanOut
+	title="Survey 40 dbt models"
+	orchestrator={{ label: 'Main session', sublabel: 'Claude Code' }}
+	items={{ count: 40, label: 'dbt ls: 40 models' }}
+	workers={[
+		{ label: 'model-auditor #1', badges: ['haiku', 'low', 'Read/Grep/Glob'] },
+		{ label: 'model-auditor #2', badges: ['haiku', 'low', 'Read/Grep/Glob'] },
+		{ label: 'model-auditor #3', badges: ['haiku', 'low', 'Read/Grep/Glob'] },
+		{ label: 'model-auditor #4', badges: ['haiku', 'low', 'Read/Grep/Glob'] },
+	]}
+	summaryLabel="10-line summary"
+	result={{
+		label: 'Audit table',
+		columns: ['model', 'built as', 'tests'],
+		rows: [
+			['fct_orders', 'incremental', 'unique'],
+			['dim_users', 'table', 'none'],
+			['… 38 more', '', ''],
+		],
+	}}
+	child={{ label: 'test-checker', badges: ['haiku', 'Read/Grep'], meter: 30 }}
+	limits={{ concurrency: 20, depth: 3 }}
+	compareToggle={{}}
+	illustrative="illustrative meter values, not to scale"
+	notes={[
+		{ atStep: 2, text: 'The result is only as good as the delegation prompt.', mode: 'with' },
+		{ atStep: 3, text: 'The workers’ reading never touches the main window; you pay tokens in each worker.', mode: 'with' },
+		{ atStep: 6, text: 'Same job, one window: every file the main session reads lands in its own context.', tone: 'warn' },
+		{ atStep: 7, text: 'A separate case: these auditors do not list the Agent tool, so as defined they cannot spawn anything.' },
+	]}
+	steps={[
+		{ label: 'List the models', detail: 'The main session runs dbt ls and gets 40 model names. The auditors have no Bash, so this step has to happen here.', action: 'gather', main: 8, without: { detail: 'The same list, in the same window' } },
+		{ label: 'Fan out', detail: 'Claude starts four auditors and writes each a delegation prompt: ten file paths, what to report, and the format', action: 'fanOut', main: 10, workers: 6, without: { detail: 'The main session starts reading the files itself', action: 'readMain', readItems: 15, main: 35 } },
+		{ label: 'Workers read', detail: 'The auditors run in the background. Each fills its own window, and the main window does not grow.', action: 'work', workers: [52, 61, 48, 57], without: { detail: 'All 40 files are now in the main window', action: 'readMain', main: 84 } },
+		{ label: 'Fan in', detail: 'Each auditor returns only its ten lines. The files it read stay behind.', action: 'fanIn', main: 15, without: { detail: 'Nothing to send back; the reading is already in the main window' } },
+		{ label: 'Synthesize', detail: 'The main session merges the four summaries into one table', action: 'synthesize', main: 17, without: { detail: 'The main session writes the same table from a nearly full window', main: 88 } },
+		{ label: 'Without subagents', detail: 'The replay: all 40 files flow into the main window', action: 'readMain', main: 84, mode: 'without' },
+		{ label: 'Nesting and limits', detail: 'If an auditor listed Agent in its tools, it could spawn a child of its own. That child is layer 2 of the 3 allowed below the main conversation. Five subagents are then running in the session, against a limit of 20.', action: 'nested' },
+	]}
+/>
+
+Notice three things:
+
+- The workers' reading never touches the main window. Only the summaries do.
+- You pay tokens in every worker. Fan-out moves the reading; it does not remove it.
+- A worker knows only what its delegation prompt and startup files say, so the result is only as good as that prompt.
+
+## Concepts
+
+### What a subagent is
+
+A subagent is a specialized assistant with its own context window, system prompt, tools, and permissions. Claude delegates to one when a task matches its `description`. The subagent works alone, and only its final result comes back. Its tool calls, search results, and logs stay in its own window.
+
+Each subagent sends its own requests, which count toward the same usage limits as your main conversation.
+
+### Built-in subagents
+
+| Agent | Tools | Claude uses it for |
+| --- | --- | --- |
+| **Explore** | Read-only; Write and Edit denied | Searching a codebase. Claude picks a thoroughness: quick, medium, or very thorough. |
+| **Plan** | Read-only; Write and Edit denied | Research during [plan mode](../plan-mode/) |
+| **general-purpose** | Every tool available to subagents | Multi-step work that explores and changes things |
+| **claude** | Every tool available to subagents | A catch-all when nothing more specialized fits |
+| `statusline-setup`, `claude-code-guide`, `web-fetch` | Set per helper | Configuring your status line, questions about Claude Code, and reading a web page in sessions that use it |
+
+Explore runs on your conversation's model, not automatically on a small one. (If your session runs Fable, Explore runs on Opus on most connections.) To make exploration cheaper, define your own subagent named `Explore` with `model: haiku`; it replaces the built-in.
+
+### Define your own
+
+A custom subagent is a Markdown file. The frontmatter configures it, and the body becomes its system prompt:
+
+```markdown
+---
+name: model-auditor
+description: Audits a batch of dbt models and returns one line per model. Read-only.
+tools: Read, Grep, Glob
+model: haiku
+effort: low
+---
+
+You audit dbt models. You are given a list of model files.
+For each one, return exactly one line:
+model | materialization | key tests present | upstream sources
+
+Write "unknown" when you cannot tell. No introduction and no closing remarks.
+```
+
+Where the file lives decides who gets it. If two share a name, the higher one wins:
+
+| Priority | Location | Applies to |
+| --- | --- | --- |
+| 1 | Managed settings | The organization |
+| 2 | `--agents` flag (JSON) | This session only, nothing saved to disk |
+| 3 | `.claude/agents/` | This project (commit it to share) |
+| 4 | `~/.claude/agents/` | All your projects |
+| 5 | A plugin's `agents/` directory | Wherever the plugin is enabled |
+
+Claude Code watches the project and user folders, so a new or edited file is picked up within seconds. Typing `/agents` only prints a reminder: ask Claude to write the file, or edit it yourself.
+
+Only `name` and `description` are required. The fields you will use most:
+
+| Field | What it does |
+| --- | --- |
+| `name` | The identifier. The filename doesn't have to match. |
+| `description` | When Claude should delegate here. Keep it short, because it takes up context in your main session. |
+| `tools` | Allowlist. If omitted, the subagent gets every tool available to subagents. |
+| `disallowedTools` | Denylist, applied before `tools`. `Bash(git push *)` here removes all of Bash, not one command. |
+| `model` | `sonnet`, `opus`, `haiku`, `fable`, a full model ID, or `inherit`. |
+| `effort` | `low` to `max`, depending on the model. `CLAUDE_CODE_EFFORT_LEVEL` still beats it. |
+| `permissionMode` | Permission mode for this subagent. See the limits below. |
+| `skills` | Skills whose full content is loaded at startup. |
+| `mcpServers` | MCP servers this subagent can use. |
+| `hooks` | Hooks scoped to this subagent. |
+| `memory` | `user`, `project`, or `local`: a memory directory that lasts across conversations. |
+| `isolation` | `worktree` gives it a temporary [worktree](../sessions-and-worktrees/). |
+| `background` | `true` keeps it in the background even when Claude asks to wait for it. |
+| `maxTurns` | Stops it after this many turns and returns partial output. |
+| `omitClaudeMd` | `true` starts it without your user, project, and local CLAUDE.md files. |
+
+There are a few more (`color`, `initialPrompt`, `autoCompactWindow`, `experimental`). Spelling matters: Claude Code ignores a field it doesn't recognize without reporting an error.
+
+### Read-only that is enforced
+
+`tools: Read, Grep, Glob` gives you a reviewer that cannot edit files, and Claude Code enforces it. A sentence in the prompt asking it not to edit is only a request. Three ways to lose that guarantee by accident:
+
+- **Adding `Bash`.** A subagent with Bash can change files with a shell command, even without Edit and Write.
+- **Adding `memory`.** This turns on Read, Write, and Edit so the subagent can manage its memory files.
+- **Relying on `permissionMode`.** If your main conversation is in `acceptEdits`, auto, or `bypassPermissions` mode, the subagent runs in that mode and your value is ignored. If your main conversation is in plan mode, the subagent stays in plan mode.
+
+### Which model and effort it runs on
+
+Claude Code uses the first of these that sets a model:
+
+1. The model Claude passes when it starts the subagent (for example, because you asked for it)
+2. The `model` field in the definition, including `inherit`
+3. The `CLAUDE_CODE_SUBAGENT_MODEL` environment variable
+4. The model of the conversation that spawned it
+
+So the environment variable is a default, not an override. It also doesn't change Explore or Plan on its own. To force one model everywhere, also set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`; forks still use their parent's model.
+
+A subagent on a **different** model does not pick up the effort level you chose in your session. Set `effort` in its definition. `/tasks` shows the model and any effort level set on each subagent's row.
+
+### What it starts with
+
+| It gets | It does not get |
+| --- | --- |
+| Its own system prompt plus environment details | Claude Code's system prompt, or your output style |
+| The delegation prompt Claude writes | Your conversation history |
+| Your CLAUDE.md files and rules (not Explore, Plan, or `web-fetch`) | Files Claude already read |
+| A git status snapshot (not Explore or Plan) | Skills you already invoked |
+| The full content of skills in its `skills` field | The main conversation's auto memory |
+
+This is why the delegation prompt matters. Anything you decided in conversation ("ignore the `legacy` folder", "grain is one row per order line") has to be in it. When you ask for a subagent, give Claude the paths, the decisions, and the output format you want.
+
+The subagent's window is sized by its own model, not yours.
+
+### Forks
+
+A **fork** is a subagent that inherits the conversation instead of starting fresh.
+
+| | Fork | Fresh subagent |
+| --- | --- | --- |
+| Context | The whole conversation so far | The prompt it is given, plus the startup list above |
+| System prompt and tools | Same as the parent | From its definition |
+| Model | Same as the parent | The model order above |
+| Prompt cache | Shared with the parent | Its own |
+
+Fork mode is on by default, so Claude may start a fork on its own. You start one with `/subtask <task>`. It runs in the background and its result arrives as a message. Because a fork's first request reuses the parent's prompt cache, it costs less than a fresh subagent when the task needs the same context. A fork can't start further forks.
+
+Two commands that look similar: `/fork` copies the conversation into a separate background session, and `/btw` answers a quick question from the conversation with no tools and adds nothing to the history. (If agent view is turned off, `/subtask` is unavailable and `/fork` starts the forked subagent.)
+
+### Background and foreground
+
+- **Background**: runs while you keep working. Its permission prompts appear in your main session and name the subagent asking. Esc denies that one call without stopping it. Results arrive as a notification in a later turn.
+- **Foreground**: blocks the conversation until it finishes.
+
+Subagents that Claude spawns from your main conversation start in the **background**, apart from the `web-fetch` helper. In an interactive session on your machine, Claude cannot choose to wait for one while fork mode is on. To allow waiting, set `CLAUDE_CODE_FORK_SUBAGENT` to `0` and start Claude Code again. `Ctrl+B` then moves a subagent Claude is waiting for into the background. In `claude -p` and the Agent SDK, Claude can wait without that change.
+
+Two consequences. Background subagents get a smaller set of built-in tools (the file, shell, search, and web tools stay). And when you answer a permission prompt with a choice that lasts for the session, it applies to your whole session, not only that subagent.
+
+### Nesting and limits
+
+- **Depth**: a subagent can spawn subagents, up to **three layers** below the main conversation. At the limit it no longer gets the `Agent` tool. Change it with `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; `1` turns nesting off.
+- **Concurrency**: with **20** subagents running in a session, the next spawn with the Agent tool fails. Change it with `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`. A `/subtask` fork takes a slot but is never blocked, and resuming a finished subagent doesn't check the limit. Sessions with ultracode active are exempt. The docs describe the limit per session and list no exception for nested subagents, so the diagram counts the child.
+- **Keep one from spawning**: leave `Agent` out of its `tools`, or add it to `disallowedTools`.
+- **Model**: a nested subagent you define runs on its parent's model unless its definition says otherwise.
+
+### Resume one
+
+Each delegation starts a new instance. To continue an earlier one, ask: "continue that audit and check the staging models too". Claude uses the `SendMessage` tool with the subagent's ID or name, and the subagent keeps its whole history. Use a custom or general-purpose subagent for work you plan to continue, because Explore and Plan can finish without giving Claude an ID.
+
+Transcripts survive compaction of your main conversation, because they are separate files. After a restart, resume the same session first.
+
+### How to invoke one
+
+| How | Effect |
+| --- | --- |
+| "Use the model-auditor subagent to…" | Claude decides, and typically delegates |
+| `@"model-auditor (agent)" audit the marts` | Tells Claude to run that subagent for one task; Claude still writes its prompt |
+| `claude --agent model-auditor` | The whole session runs as that agent: its tools, its model, and its prompt in place of the default system prompt |
+
+Put "use proactively" in a `description` to encourage Claude to delegate without being asked.
+
+### When it pays off
+
+| Use a subagent when | Stay in the main conversation when |
+| --- | --- |
+| Independent pieces of work can run at the same time | You need back-and-forth or iterative refinement |
+| It produces long output you won't need again | Phases share a lot of context (plan, build, test) |
+| You want a reviewer that hasn't seen how the code was written | It is a quick, targeted change |
+| It should have fewer tools than your session | Speed matters: a fresh subagent must gather context again |
+
+Three costs to keep in mind:
+
+- **Tokens.** Every subagent sends its own requests.
+- **Sometimes time.** A fresh subagent can be slower than doing the task where you are.
+- **No extra intelligence.** By default it is the same model (or a smaller one) on the same task. You buy parallelism or fresh eyes, not a smarter answer.
+
+The best-practices page adds that running out of context is rarely the problem anymore. The stronger reasons are parallel work, keeping noisy output out, and independent review. To spend less, use `model: haiku` for simple jobs, ask for short summaries, and check `/usage` to see the share each subagent type takes. When a job outgrows a handful of subagents, look at dynamic workflows, covered in Parallel work at scale later in this course.
+
+## Your stack
+
+### Survey 40 dbt models
+
+This is the job in the diagram, using the `model-auditor` definition above:
+
+```text
+Run dbt ls --resource-type model --select marts --output path.
+Split the list into four batches and give each batch to its own
+model-auditor subagent, in parallel. Pass the exact file paths, and say that
+tests are declared in models/marts/schema.yml.
+When all four are done, merge their lines into one table, and list any model
+that a batch missed.
+```
+
+Look at what the prompt carries: the paths, where tests are declared, and a check for gaps. The auditors have no Bash, so `dbt ls` runs in the main session. They cannot edit anything, and Haiku at `low` suits reading files and filling in a fixed format.
+
+### Live example: this hub
+
+This hub is built by fan-out. Its `/learn-add` skill starts several `doc-scout` subagents in one message, one per subtopic:
+
+```yaml
+---
+name: doc-scout
+description: Fast, low-cost documentation reader. Fetches current official Claude, Claude Code, API, and MCP documentation for ONE topic and returns extracted facts with source URLs. Run several in parallel, one per topic, to feed course-planner or fact-checker. Read-only; never writes files.
+model: sonnet
+effort: medium
+tools: WebSearch, WebFetch, Read, Grep, Glob
+---
+```
+
+| Stage | Agent | Model and effort | Runs |
+| --- | --- | --- | --- |
+| Gather | `doc-scout` | Sonnet, medium | Several in parallel, read-only, each limited to 600 words |
+| Plan | `course-planner` | Opus, high | One. It gets every scout's result in full, and has Write and Edit so it can update the plan. |
+| Build | `page-builder` | Opus, medium | Several in parallel, one lesson each |
+| Verify | Main session | Whatever the session runs | Builds the site once and checks the pages |
+
+Three design choices to copy:
+
+- **Read-only workers fan out freely.** Scouts cannot overwrite each other's work, because they have no write tools.
+- **Writers fan out only with separate files.** No two page-builders edit the same file, and parallel builders don't run the site build, because they would collide in its output folder. The alternative is `isolation: worktree`.
+- **The main session checks the work.** The hub's CLAUDE.md says a subagent's result is evidence, not fact.
+
+## Exercise
+
+**Cost note:** the sandbox is six tiny modules and two small Haiku auditors. In your own repo, stop at six modules and two auditors. Run each audit once.
+
+### Part 1: create the auditor (scratch sandbox)
+
+Creating an agent file changes files, so do it in a sandbox, not your infrastructure repo. In Git Bash:
+
+```bash
+mkdir -p ~/subagents-sandbox/.claude/agents && cd ~/subagents-sandbox
+git init -b main
+for m in raw curated logs exports backups scratch; do
+  mkdir -p modules/$m
+  printf 'variable "env" { type = string }\n\nresource "aws_s3_bucket" "this" {\n  bucket = "demo-%s"\n}\n' "$m" > modules/$m/main.tf
+done
+echo 'output "arn" { value = aws_s3_bucket.this.arn }' > modules/raw/outputs.tf
+git add . && git commit -m "base"
+```
+
+1. Create `.claude/agents/module-auditor.md`:
+
+   ```markdown
+   ---
+   name: module-auditor
+   description: Audits a batch of Terraform modules and returns at most 5 lines per module. Read-only.
+   tools: Read, Grep, Glob
+   model: haiku
+   effort: low
+   ---
+
+   You audit Terraform modules. You are given a list of module directories.
+   For each one, return at most 5 lines: resources created, inputs without a
+   description, outputs, encryption settings, and one risk.
+   Write "none" where there is nothing. No introduction or closing remarks.
+   ```
+
+2. Start `claude` in the sandbox and ask: "Split the directories under `modules/` into two batches and give each to its own module-auditor, in parallel. Merge the results into one table." While they run, type `/tasks` to see each one's model.
+3. Ask: "Have the module-auditor subagent add a description to `modules/raw/main.tf`, and don't edit it yourself." It has no tool that can write. Check with `git status` that nothing under `modules/` changed.
+
+### Part 2: compare (read-only, your infrastructure repo)
+
+`--add-dir` loads the added folder's `.claude/agents/`, so you can use the auditor without adding a file to your repo. From your infrastructure repo:
+
+```bash
+claude --add-dir ~/subagents-sandbox
+```
+
+1. Run the same request on six modules in **your repo** (name the paths). When both auditors have reported and the table is done, run `/context` and `/usage`. Write down the message tokens from `/context` and the per-model token counts from the Session block of `/usage`.
+2. Run `/clear`, which also resets the Session totals. Ask for the same table on the same six modules: "read the files yourself, no subagents". Run `/context` and `/usage` again.
+3. Compare. Your main window should hold less in the first run. Total tokens may well be higher there, because each auditor started from scratch. With small modules the inline run may even win, and that is a useful result.
+
+### Part 3: try a fork
+
+In the same session, type:
+
+```text
+/subtask which one of those modules would you review first, and why? Answer in one line.
+```
+
+You never said which modules. The fork already knew, because it inherited the conversation. A fresh subagent would have needed the list. Don't accept any edits in your repo; nothing here needs one. Delete `~/subagents-sandbox` when you are done.
+
+## Self-check
+
+<details>
+<summary>1. What does a (non-fork) subagent know about your conversation?</summary>
+
+Only what the parent puts in the delegation prompt. Besides that it starts with its own system prompt, its preloaded skills, and your CLAUDE.md files and a git status snapshot (unless it is Explore or Plan, which get neither).
+
+</details>
+
+<details>
+<summary>2. Name two situations where a subagent is <em>not</em> worth it.</summary>
+
+A quick, targeted change, and iterative back-and-forth where the phases share context. Also when speed matters, because a fresh subagent has to gather context again.
+
+</details>
+
+<details>
+<summary>3. How do you make a reviewer that cannot edit files, enforced by Claude Code rather than by a prompt?</summary>
+
+A custom subagent with `tools: Read, Grep, Glob`. Leave out Bash, and don't set `memory`, which turns Write and Edit back on.
+
+</details>
+
+<details>
+<summary>4. You set <code>CLAUDE_CODE_SUBAGENT_MODEL=haiku</code>, but a subagent with <code>model: opus</code> still runs on Opus. Why?</summary>
+
+The `model` field in the definition comes before the environment variable. The variable is only a default, unless you also set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`.
+
+</details>
+
+## Sources
+
+- [Create custom subagents](https://code.claude.com/docs/en/sub-agents) (Claude Code docs): built-ins, scope, frontmatter, model order, tools, startup context, background runs, nesting, limits, resume, forks.
+- [Best practices](https://code.claude.com/docs/en/best-practices) (Claude Code docs): when subagents pay off and what they cost.
+- [Run agents in parallel](https://code.claude.com/docs/en/agents) (Claude Code docs): subagents next to the other parallel options.
+- [Extend Claude Code](https://code.claude.com/docs/en/features-overview) (Claude Code docs): what loads in a subagent, and subagent vs workflow.
+- [Environment variables](https://code.claude.com/docs/en/env-vars) (Claude Code docs): depth, concurrency, fork mode, and model defaults.
+- [Model configuration](https://code.claude.com/docs/en/model-config) (Claude Code docs): effort levels per model and for subagents.
+- [Tools reference](https://code.claude.com/docs/en/tools-reference) (Claude Code docs): how the Agent tool resolves `tools`, and `memory` adding write tools.
+- [Permissions](https://code.claude.com/docs/en/permissions) (Claude Code docs): what `--add-dir` loads.
+- [Commands](https://code.claude.com/docs/en/commands) and [Manage costs](https://code.claude.com/docs/en/costs) (Claude Code docs): `/subtask`, `/fork`, `/tasks`, `/agents`, `/usage`.
+- [dbt ls](https://docs.getdbt.com/reference/commands/list) (dbt docs): `--resource-type`, `--select`, and `--output path`.
