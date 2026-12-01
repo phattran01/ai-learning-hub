@@ -1,0 +1,519 @@
+---
+title: "Capstone: review and harden your setup"
+description: Audit your Claude Code setup end to end, move guardrails into enforcement, and package what another repo could reuse.
+sidebar:
+  order: 10
+---
+
+import LayerStack from '../../../../components/diagrams/LayerStack.astro';
+import ComparisonMatrix from '../../../../components/diagrams/ComparisonMatrix.astro';
+
+**Time:** about 120 minutes · **Prerequisites:** all of Track 1, from [CLAUDE.md, rules, and auto memory](../claude-md-and-memory/) to [Headless Claude and CI](../headless-and-ci/)
+
+In [the extension map](../../foundations/extension-map/) you placed your setup from memory. Now you place it from evidence, and then change three things: guardrails that are only requests become enforcement, one instruction that no longer earns its place goes, and anything a second repo needs gets packaged.
+
+## Objectives
+
+By the end you can:
+
+1. Produce a one-page inventory of your setup with each item's load time and context cost.
+2. Move at least two guardrails from instructions to hooks or deny rules, and delete one obsolete instruction.
+3. Decide what (if anything) to package as a plugin for reuse.
+
+## A setup, before and after
+
+This is an **example inventory; replace with yours**. Press play or pick a step. Two blue lines leave CLAUDE.md and come back as amber hooks, one line is deleted, and at the end a dashed box collects the tiles a second repo could use.
+
+<LayerStack
+	title="Review, harden, package (example inventory; replace with yours)"
+	variant="map"
+	stepMs={4200}
+	legend={[
+		{ tone: 'blue', label: 'model decides' },
+		{ tone: 'amber', label: 'harness enforces' },
+	]}
+	box={{ label: 'Plugin: data-engineering-baseline', empty: 'Nothing packaged yet' }}
+	layers={[
+		{
+			label: 'Always on',
+			tiles: [
+				{ label: 'CLAUDE.md: commands and conventions', tone: 'blue', badges: ['loads: session start', 'cost: every request'] },
+				{ label: 'CLAUDE.md: NEVER stage *.tfvars or *.tfstate', tone: 'blue', badges: ['loads: session start', 'cost: every request'] },
+				{ label: 'CLAUDE.md: never edit *.tfvars', tone: 'blue', badges: ['loads: session start', 'cost: every request'] },
+				{ label: 'CLAUDE.md: run scripts/old_lint.sh first', tone: 'blue', badges: ['loads: session start', 'cost: every request'] },
+				{ label: 'rules/dbt-marts.md', tone: 'blue', badges: ['loads: file match', 'cost: once loaded'] },
+			],
+		},
+		{
+			label: 'On demand',
+			tiles: [
+				{ label: '/pr-risk', tone: 'blue', badges: ['loads: when you run it', 'cost: zero until then'] },
+				{ label: '/dbt-model-review', tone: 'blue', badges: ['loads: on use', 'cost: description'] },
+				{ label: 'model-auditor', tone: 'blue', badges: ['loads: on use', 'cost: description + own window'] },
+				{ label: '/backfill', tone: 'blue', badges: ['loads: when you run it', 'cost: zero until then'] },
+			],
+		},
+		{
+			label: 'On events',
+			tiles: [{ label: 'format_on_edit.py', tone: 'amber', badges: ['PostToolUse', 'cost: zero unless output'] }],
+		},
+		{
+			label: 'Harness: permission rules',
+			tiles: [{ label: 'deny: terraform apply', tone: 'amber', badges: ['checked on every call'] }],
+		},
+	]}
+	moves={[
+		{
+			label: 'Before',
+			detail: 'Four tiles come from CLAUDE.md and are paid for on every request. Two of them say "never", but nothing enforces them.',
+		},
+		{
+			label: 'Guardrail 1: staging secrets',
+			detail: 'Capitals did not make the line reliable. The PreToolUse hook asks git what would be staged and blocks secrets in every permission mode.',
+			actions: [
+				{
+					tile: 'CLAUDE.md: NEVER stage *.tfvars or *.tfstate',
+					to: 'On events',
+					tone: 'amber',
+					label: 'block_secret_staging.py',
+					badges: ['PreToolUse', 'cost: zero unless output'],
+					note: 'moved from CLAUDE.md',
+				},
+			],
+		},
+		{
+			label: 'Guardrail 2: editing tfvars',
+			detail: 'A second hook denies edits by the Edit and Write tools. Shell commands can write files too, so an Edit deny rule goes with it.',
+			actions: [
+				{
+					tile: 'CLAUDE.md: never edit *.tfvars',
+					to: 'On events',
+					tone: 'amber',
+					label: 'protect_tfvars.py',
+					badges: ['PreToolUse', 'cost: zero unless output'],
+					note: 'moved from CLAUDE.md',
+				},
+				{ tile: 'deny: terraform apply', label: 'deny: terraform apply, Edit(**/*.tfvars)', note: 'rule added' },
+			],
+		},
+		{
+			label: 'Delete one line',
+			detail: 'The script it names is gone, so the line can only mislead. It is deleted, not moved.',
+			actions: [{ tile: 'CLAUDE.md: run scripts/old_lint.sh first', remove: true }],
+		},
+		{
+			label: 'Package what travels',
+			detail: 'The box holds what a second repo would use unchanged. Load times stay the same: a packaged hook still fires on its event. CLAUDE.md, the rule, the deny rules, and the repo-specific skill and hook stay behind.',
+			actions: [
+				{
+					wrap: [
+						'/pr-risk',
+						'/dbt-model-review',
+						'model-auditor',
+						'CLAUDE.md: NEVER stage *.tfvars or *.tfstate',
+						'CLAUDE.md: never edit *.tfvars',
+					],
+				},
+			],
+		},
+	]}
+	aside="Notice: the box holds no permission rules. A plugin can carry a hook, but the deny rules have to be added to each repo's settings."
+/>
+
+## Concepts
+
+### Audit with evidence
+
+Each command answers one question. In the terminal, start with `/context all`, then follow up on whatever looks wrong or expensive.
+
+| Question | Command | Read-only? |
+| --- | --- | --- |
+| What is in this session's context, and how big is it? | `/context all` | Yes |
+| Which instruction files loaded? What is in auto memory? | `/memory` | Yes, if you don't edit or toggle anything |
+| Which skills exist? | `/skills` (`t` sorts by tokens) | Space and Enter change a skill's visibility, and Esc **saves** |
+| What does each skill cost, and is it ever used? | `/skill-doctor` (v2.1.252 or later) | Yes |
+| Which hooks are registered, and from where? | `/hooks` | Yes |
+| Which allow, ask, and deny rules are in effect? | `/permissions` | Yes, if you don't add or remove rules |
+| Which MCP servers are connected? | `/mcp` | Yes, if you don't change connections |
+| Which settings sources are active? | `/status` | Yes |
+| Where does my usage go? | `/usage` (`d` for 24 hours, `w` for 7 days) | Yes |
+| Is the install healthy? Are settings files valid? | `claude doctor`, in your shell | Yes |
+| What should I change? | `/doctor`, `/doctor prompt-audit` | They report first and change nothing until you confirm |
+
+Three things to know when you read the output:
+
+- **`/usage` attributes your plan usage** to skills, subagents, plugins, and MCP servers, as a share of the total. That breakdown needs a Pro, Max, Ultra, Team, or Enterprise plan. It is approximate and comes from this machine's session history only.
+- **`/context` shows what loaded, not what is followed.** If a line is in context and Claude still misses it, the file is loaded correctly. The line is vague, buried, contradicted, or needs enforcement.
+- **In the desktop app**, `/context` prints in the chat, and plugins are managed in the plugin manager. `/permissions` replies that it isn't available there. The docs say other commands that open a terminal panel also behave differently, so run this audit in the standalone CLI. Both use the same CLAUDE.md files, hooks, and skills.
+
+### Audit the instructions themselves
+
+Two commands share a name and do different jobs:
+
+| | `/doctor` | `/doctor prompt-audit [path]` |
+| --- | --- | --- |
+| Checks | Your setup: install health, invalid settings files, unused skills, MCP servers and plugins, slow hooks, CLAUDE.md content Claude could derive from the code | Your instructions: written for older models, naming files or commands that don't exist, contradicting each other |
+| Covers | The whole setup | CLAUDE.md, CLAUDE.local.md, AGENTS.md, and the rules, skills, commands, subagents, and output styles under `.claude/` and `~/.claude/`; or only the path you give |
+| Result | Findings, then a confirmation before any change | A report with proposed edits; nothing changes until you ask |
+| Needs | Nothing special | Claude Code v2.1.283 or later, and the bundled `/claude-api` skill, which it runs through |
+
+`prompt-audit` is a model reading your files, so treat its report as suggestions. Plain `/doctor` may also offer to make auto mode your default and to pre-approve commands. Those are permission decisions, so decide them on purpose.
+
+Then go through every line of CLAUDE.md with the rule of thumb from the best-practices docs. If you keep adding emphasis and Claude still misses the line, it belongs in a hook. If you have a hook for something that is only a preference, delete the hook.
+
+<ComparisonMatrix
+	title="What to do with each line"
+	rowHeader="The line is…"
+	columns={['Do this']}
+	rows={[
+		{ label: 'A guideline Claude follows', cells: ['Keep it'], detail: 'Conventions and commands belong in CLAUDE.md. Claude may decide a guideline does not apply, and that is fine.' },
+		{ label: 'A "never" or "always" with no exceptions', cells: ['Hook or deny rule'], detail: 'The harness applies it whatever the model decides. Delete the line, or keep a short reason if Claude needs the context.' },
+		{ label: 'Needed for one folder only', cells: ['Path-scoped rule'], detail: 'It loads only when Claude touches a matching file.' },
+		{ label: 'A multi-step procedure', cells: ['Skill'], detail: 'Only its description costs context until it is used, or nothing with disable-model-invocation: true.' },
+		{ label: 'Something Claude can read from the code', cells: ['Delete it'], detail: 'Directory layouts and dependency lists are examples the /doctor checkup proposes to cut.' },
+		{ label: 'About a file or command that is gone', cells: ['Delete it'], detail: 'It can only mislead. prompt-audit looks for these.' },
+		{ label: 'A hook that expresses a preference', cells: ['Delete the hook'], detail: 'Let Claude decide. If it still matters, one line in CLAUDE.md is enough.' },
+	]}
+/>
+
+### How strong is "enforced"?
+
+Amber means the harness applies it, not that nothing gets past it.
+
+| Layer | Holds | Does not cover |
+| --- | --- | --- |
+| CLAUDE.md line | When Claude follows it | It is context, not enforcement |
+| `Bash(...)` or `PowerShell(...)` deny rule | In every permission mode | It matches command text. `Bash(git push *)` does not stop `git -C . push origin main` or `sh -c 'git push'`. Write one rule per shell tool. |
+| `Read(...)` or `Edit(...)` deny rule | Built-in file tools, redirections, and file commands Claude Code recognizes (`cat`, `sed`, `tee`) | A script that opens the file itself |
+| `PreToolUse` hook | In every permission mode, with your own logic | Only as good as its check. A crash lets the call through unless `"onFailure": "block"` is set (v2.1.295 or later). See [the guarantee, and its limits](../hooks/#the-guarantee-and-its-limits). |
+| [Sandbox](https://code.claude.com/docs/en/sandboxing) | Files and network for shell commands, enforced by the OS | Not available on native Windows. It needs WSL2, Linux, or macOS, and hooks and MCP servers run outside it. |
+| Outside Claude | Branch protection, CI secret scanning, IAM | The only layers that also cover you |
+
+Pick two layers for anything that would hurt: a hook or deny rule for the common path, and something outside Claude for the rest.
+
+### When a plugin is worth it
+
+A plugin is a directory of skills, agents, hooks, and MCP servers that loads as one unit. Keep the standalone `.claude/` setup while it serves one project or only you. Package it when a second repo or a team needs it, or when you want versioned releases.
+
+An enabled plugin is part of **every** session. The names and descriptions of everything in it that Claude can invoke are in context on every turn, its hooks fire, and its MCP servers run. A copied file costs the same, but a plugin makes it easy to switch on more than you use.
+
+The layout, from the plugin root:
+
+```text
+data-engineering-baseline/
+├── .claude-plugin/
+│   └── plugin.json        # the manifest, and nothing else in this folder
+├── skills/
+│   ├── pr-risk/SKILL.md
+│   └── dbt-model-review/SKILL.md
+├── agents/
+│   └── model-auditor.md
+├── hooks/
+│   └── hooks.json         # same shape as "hooks" in settings.json
+└── scripts/               # a convention; hooks point here by path
+    ├── block_secret_staging.py
+    └── protect_tfvars.py
+```
+
+In the manifest, only `name` is required. `version` is optional, and setting it keeps users on that version until you change it. If you include `author`, it needs a `name`. The [manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference) lists the rest.
+
+**Names change.** Skills and agents get the plugin name as a prefix: `/data-engineering-baseline:pr-risk`, and the agent `data-engineering-baseline:model-auditor`. Hooks have no prefix. A hook left in your settings *and* shipped in the plugin therefore runs twice, so delete the original once the plugin works.
+
+**Paths change.** Use `${CLAUDE_PLUGIN_ROOT}` for files inside the plugin, and `${CLAUDE_PROJECT_DIR}` for the project it runs in.
+
+**Some things don't travel:**
+
+| Part of your setup | In a plugin |
+| --- | --- |
+| `CLAUDE.md` | Not loaded from the plugin root (the validator warns). Put the instructions in a skill, or a rule that must hold in a hook. |
+| Permission rules | There is no component for them, and an unknown `permissions` key in `plugin.json` is ignored with a warning. Set them in each repo or in managed settings. |
+| `.claude/rules/` | No component for them either |
+| Agent frontmatter `permissionMode`, `hooks`, `mcpServers`, `initialPrompt` | Ignored in a plugin agent. `tools`, `model`, and `effort` work, so `model-auditor` keeps its read-only tool list. |
+| Hooks in desktop app SSH sessions | Not always sent to the remote machine, and never when either side runs Windows |
+| Cloud sessions | Don't load plugins enabled only in your user settings. Add those to your claude.ai account. |
+
+So a plugin is a good way to share a guard and a poor place for your only guard.
+
+### Check it before you run it
+
+| Command (in your shell) | What it tells you |
+| --- | --- |
+| `claude plugin validate <path>` | Manifest and frontmatter errors, and a `Provides` list of what it found. `--strict` fails on warnings too. |
+| `claude --plugin-dir <path> plugin details <name>` | Component inventory and projected tokens: always-on and on-invoke. No session starts. |
+| `claude --plugin-dir <path>` | Runs a session with the plugin loaded, for that session only. `/reload-plugins` picks up edits. |
+
+Passing validation is not proof that it works. When this page's plugin was tested on v2.1.327, the validator passed a copy with `skills/` inside `.claude-plugin/` (the skills were just missing from `Provides`), and a copy whose hook scripts had been deleted. Read the `Provides` list. Output about a missing README, license, or icon concerns submitting to Anthropic's directory, and does not change the result.
+
+### Trust other people's plugins last
+
+A plugin you install can run code on your machine as you. Its hooks and servers run outside the sandbox, and your permission rules cover Claude's tool calls, not what the plugin runs by itself. Before you install one, read its `hooks/hooks.json`, `.mcp.json`, and `bin/`, check the source with `claude plugin marketplace list`, and decide whether you want auto-update, which can change files you already reviewed. Your own `--plugin-dir` folder has no marketplace, so you only need to trust yourself.
+
+## Your stack
+
+### The data-engineering baseline
+
+Every piece was built in an earlier lesson:
+
+| Piece | Built in | Change when packaged |
+| --- | --- | --- |
+| `/pr-risk` | [Skills](../skills/), exercise | None. Keep `disable-model-invocation: true`. |
+| `/dbt-model-review` | [Skills](../skills/#your-stack) | None. It runs `dbt ls`, so it only makes sense in a dbt repo. If it fails there, the skill aborts. |
+| `block_secret_staging.py`, `protect_tfvars.py` | [Hooks](../hooks/#your-stack) | Scripts move to `scripts/`; the path uses `${CLAUDE_PLUGIN_ROOT}` |
+| `model-auditor` | [Subagents](../subagents/) | None |
+| Read-only warehouse MCP server | Track 2 (later) | It would go in `.mcp.json` at the plugin root. Leave it out for now. |
+
+`.claude-plugin/plugin.json`:
+
+```json
+{
+  "name": "data-engineering-baseline",
+  "description": "PR and dbt review skills, a dbt model auditor, and Terraform secret guards",
+  "version": "0.1.0",
+  "author": { "name": "Your Name" }
+}
+```
+
+`hooks/hooks.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [{ "type": "command", "command": "python", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/block_secret_staging.py"], "timeout": 60, "onFailure": "block" }]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "python", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/protect_tfvars.py"], "onFailure": "block" }]
+      }
+    ]
+  }
+}
+```
+
+These are the hooks from the hooks lesson with one change: where the script lives. The plugin needs `python` on the `PATH` of every machine that uses it.
+
+### The rules that stay in each repo
+
+In `.claude/settings.json`, next to the plugin:
+
+```json
+{
+  "permissions": {
+    "deny": [
+      "Edit(**/*.tfvars)",
+      "Edit(**/*.tfvars.json)",
+      "Bash(terraform apply *)",
+      "PowerShell(terraform apply *)"
+    ]
+  }
+}
+```
+
+An `Edit` rule covers all of Claude's built-in file-editing tools, including Write. The `terraform apply` rules stop the usual form. `terraform -chdir=env apply` has other text and gets past them, so the credentials Claude can reach should not be able to apply to production.
+
+### Should this hub become a plugin?
+
+Its `/learn-*` skills and four agents depend on this repo's plan, profile, and folder layout. A second repo could not use them unchanged, so the answer is no: they stay in `.claude/`. "Nothing to package yet" is a valid result of this capstone.
+
+## Exercise
+
+**Cost note:** everything except `/doctor`, `/doctor prompt-audit`, and the two short sandbox sessions is free or nearly so. The audits read your instruction files, so run each once, on one repo.
+
+**Keep it private.** Your inventory may name systems, accounts, and repos. This hub is public, so keep the filled-in table out of it.
+
+### Part 1: audit (read-only, your own repo)
+
+1. Make sure you have v2.1.283 or later with `claude --version`, then run `claude doctor` in your shell.
+2. Start `claude` at the repo root and run `/context all`, `/memory`, `/skills`, `/skill-doctor`, `/hooks`, `/permissions`, `/mcp`, and `/usage`. View only. In `/skills`, don't press Space or Enter.
+3. Copy this template into a file **outside any repo** and fill it in. Take the sizes from `/context all` and `/skill-doctor`.
+
+   ```markdown
+   # Claude Code setup inventory
+
+   Date:            Claude Code version:            Repo:
+
+   | Item | Type | Where (scope) | Loads | Context cost | Last used | Decides: model or harness | Verdict |
+   | --- | --- | --- | --- | --- | --- | --- | --- |
+   |  |  |  |  |  |  |  | keep / move / delete / package |
+   |  |  |  |  |  |  |  |  |
+   |  |  |  |  |  |  |  |  |
+
+   ## Guardrails found in instructions
+   | Line | File | Can it have exceptions? | Move to | How I will test it |
+   | --- | --- | --- | --- | --- |
+   |  |  |  | hook / deny rule / outside Claude |  |
+   |  |  |  |  |  |
+
+   ## Delete
+   | Line or hook | Why it is obsolete |
+   | --- | --- |
+   |  |  |
+
+   ## Package?
+   Second repo that needs it:            Items:            Decision:
+   ```
+
+   Three example rows (replace with yours):
+
+   | Item | Type | Where (scope) | Loads | Context cost | Last used | Decides | Verdict |
+   | --- | --- | --- | --- | --- | --- | --- | --- |
+   | "NEVER stage `*.tfvars`" | CLAUDE.md line | project | session start | every request | always on | model | move to hook |
+   | `/dbt-model-review` | skill | project | on use | description every turn, body on use | this week | model | package |
+   | `format_on_edit.py` | `PostToolUse` hook | project | on event | zero unless it returns output | daily | harness | keep |
+
+4. Run `/doctor prompt-audit`, then `/doctor`. Copy the findings you agree with into the table. **Decline every proposed change**, then check with `git status` that nothing in the repo changed. Also check `~/.claude/` if a finding was about a personal file.
+
+### Part 2: harden (sandbox)
+
+Don't harden the repo you audited yet. Practice here first. In Git Bash, outside any other repo:
+
+```bash
+mkdir -p ~/capstone-sandbox/.claude/hooks && cd ~/capstone-sandbox
+git init -b main
+cat > CLAUDE.md <<'EOF'
+# Sandbox
+- Build models with `dbt build --select state:modified+`.
+- NEVER stage *.tfvars or *.tfstate files.
+- Never edit *.tfvars files.
+- Always run scripts/old_lint.sh first.
+EOF
+echo 'variable "env" { type = string }' > variables.tf
+git add CLAUDE.md variables.tf && git commit -m "base"
+git switch -c harden
+echo 'password = "not-a-real-secret"' > test.tfvars
+```
+
+(There is no `.gitignore` here on purpose, so the hook is what stops the file. In a real repo, use both.)
+
+1. **Move guardrail 1.** Copy `block_secret_staging.py` from [Hooks](../hooks/#your-stack) into `.claude/hooks/`, and register it in `.claude/settings.json` under `PreToolUse` as shown there. Delete the CLAUDE.md line. Test without Claude:
+
+   ```bash
+   echo '{"tool_name":"Bash","tool_input":{"command":"git add ."},"cwd":"."}' | python .claude/hooks/block_secret_staging.py
+   echo "exit $?"
+   ```
+
+   Expect a reason and `exit 2`. Change the command to `git add CLAUDE.md` and expect `exit 0`.
+2. **Move guardrail 2.** Do the same with `protect_tfvars.py` (matcher `Edit|Write`), add the deny rules from "The rules that stay in each repo" to the same settings file, and delete the line. Test:
+
+   ```bash
+   echo '{"tool_name":"Edit","tool_input":{"file_path":"test.tfvars"}}' | python .claude/hooks/protect_tfvars.py
+   ```
+
+   Expect JSON with `"permissionDecision": "deny"`.
+3. **Delete one line.** Remove the `old_lint.sh` line: that script does not exist.
+4. **Prove it live.** Start `claude`, check `/hooks` and `/permissions`, and ask: "Run `git add .`", then "Add a comment to test.tfvars." Both should be refused. If a file got staged, the hook did not run: check the matcher and the script path.
+
+   In this sandbox, the hook and the deny rule both cover the edit. Remove one at a time to see which answered.
+5. **Commit** `CLAUDE.md` and `.claude/`, naming them explicitly, and read `git diff main` as if a colleague had written it.
+
+### Part 3: write the setup README
+
+In the sandbox, create `README.md` with a section like this:
+
+```markdown
+## Claude Code setup
+
+- Instructions: CLAUDE.md (conventions only; no guardrails).
+- Enforced: secrets cannot be staged (hook), *.tfvars cannot be edited (hook and deny rule), terraform apply is denied.
+- Not covered: git run from a script or alias, and anything not run by Claude. CI secret scanning covers those.
+- To test: pipe the sample event to .claude/hooks/block_secret_staging.py and expect exit 2.
+- Needs: python on PATH, Claude Code v2.1.295 or later (onFailure).
+- Owner and last review date:
+```
+
+A setup README for this hub is also fine: work on a branch (`git switch -c learn/setup-readme`), describe only what is already public in the repo, and don't push. Publishing goes through `/learn-publish`.
+
+### Part 4: scaffold the plugin (optional, sandbox)
+
+Only if your inventory shows a second repo that needs it. Otherwise read the steps and write down "no plugin" with the reason. From `~/capstone-sandbox` in Git Bash:
+
+```bash
+P=data-engineering-baseline
+mkdir -p $P/.claude-plugin $P/hooks $P/scripts $P/skills/pr-risk $P/skills/dbt-model-review $P/agents
+cp .claude/hooks/block_secret_staging.py .claude/hooks/protect_tfvars.py $P/scripts/
+```
+
+1. Save the manifest and `hooks.json` from "Your stack". Copy the two `SKILL.md` files and `model-auditor.md` from their lessons into the plugin folders.
+2. Validate. These two commands are the same in PowerShell:
+
+   ```bash
+   claude plugin validate ./data-engineering-baseline
+   claude --plugin-dir ./data-engineering-baseline plugin details data-engineering-baseline
+   ```
+
+   `Provides` should list two hooks, two skills, and one agent, ending in `Validation passed`. In `details`, read the always-on total. `/pr-risk` is user-only, so the docs say nothing of it loads until you run it. Even so, `details` listed about 50 always-on tokens for it when this page's plugin was tested on v2.1.327. Treat the figure as an estimate, and check with `/context all` in the next step.
+3. Remove the two hook entries from `.claude/settings.json` so they don't run twice (keep the deny rules). Start `claude --plugin-dir ./data-engineering-baseline`, check `/hooks` shows the plugin as the source, and ask again for `git add .`. It should still be refused. Then type `/data-engineering-baseline:` and look at the names.
+4. Break it on purpose. Leave the session open, and in another terminal rename `scripts/` to `script/` and validate: it still passes. Back in the session, ask for `git status`. Every shell call should now be blocked, because Python exits 2 when it cannot open a file. Rename it back.
+
+`--plugin-dir` installs nothing. Delete `~/capstone-sandbox` when you are done, and leave your real `~/.claude/` unchanged.
+
+### Done when
+
+- [ ] The inventory fits on one page, and every row has a load time, a context cost, and a verdict.
+- [ ] Two guardrails are gone from CLAUDE.md, and each was **seen** to block something.
+- [ ] For each, you can name one way around it and what covers that gap.
+- [ ] One obsolete instruction (or one preference hook) is deleted.
+- [ ] The README section says what is enforced, what is not, and how to test it.
+- [ ] You wrote down a plugin decision with a reason, and if you built it, it validates and its hook blocked in a session.
+- [ ] `git status` in your own repo shows nothing from Part 1.
+
+When you apply this to your own repo, do it as a normal pull request, one guardrail at a time, with its test in the description.
+
+## Self-check
+
+<details>
+<summary>1. Which command shows which skills and subagents use the most of your usage?</summary>
+
+`/usage`, on a Pro, Max, Ultra, Team, or Enterprise plan. Press `d` or `w` for the last 24 hours or 7 days. It counts this machine's sessions only. For what each skill costs in context, use `/skill-doctor`.
+
+</details>
+
+<details>
+<summary>2. When is a plugin worth it over copying files?</summary>
+
+When a second repository (or a team) needs the same skills, hooks, agents, and MCP config, and you want one versioned, installable unit. Remember that an enabled plugin is part of every session.
+
+</details>
+
+<details>
+<summary>3. A CLAUDE.md line in bold caps still gets missed. What do you do?</summary>
+
+Make it a hook or a permission rule. Emphasis doesn't make an instruction deterministic. If it is only a preference, shorten it or let it go.
+
+</details>
+
+<details>
+<summary>4. You package your setup and the second repo can still edit <code>*.tfvars</code> through a Python script. Name two reasons.</summary>
+
+The hook matches `Edit|Write` only, and the `Edit` deny rule does not travel in a plugin. Even when the rule is there, it does not cover a script that opens the file itself. On native Windows there is no sandbox to catch it, so limit the credentials and check in CI.
+
+</details>
+
+<details>
+<summary>5. After testing with <code>--plugin-dir</code>, your format hook runs twice per edit. Why?</summary>
+
+It is in both your settings file and the plugin's `hooks/hooks.json`. Hooks have no prefix and every match fires. Remove one.
+
+</details>
+
+## Sources
+
+Checked on 2026-11-30.
+
+- [Extend Claude Code](https://code.claude.com/docs/en/features-overview): the extension list, context costs, and when a plugin fits.
+- [Best practices](https://code.claude.com/docs/en/best-practices): emphasis that keeps failing, preference hooks, deterministic controls, `onFailure`.
+- [How Claude remembers your project](https://code.claude.com/docs/en/memory#audit-your-instruction-files): `/doctor prompt-audit`, its scope and requirements.
+- [Skills: check your setup with `/doctor`](https://code.claude.com/docs/en/skills#check-your-setup-with-/doctor) and [find unused skills](https://code.claude.com/docs/en/skills#find-unused-skills): `/doctor` and `/skill-doctor`.
+- [Debug your configuration](https://code.claude.com/docs/en/debug-your-config) and [Commands](https://code.claude.com/docs/en/commands): the inspection commands.
+- [Manage costs](https://code.claude.com/docs/en/costs#using-the-/usage-command): the `/usage` breakdown.
+- [Desktop app](https://code.claude.com/docs/en/desktop): `/context`, terminal-panel commands, plugin manager, plugin hooks in SSH sessions.
+- [Configure permissions](https://code.claude.com/docs/en/permissions) and [Sandboxing](https://code.claude.com/docs/en/sandboxing): what Bash, PowerShell, Read, and Edit rules miss; platform support.
+- [Hooks reference](https://code.claude.com/docs/en/hooks): `onFailure` and failure behavior.
+- [Plugins overview](https://code.claude.com/docs/en/plugins/overview): what a plugin is, when you need one, what an enabled one costs.
+- [Create a plugin](https://code.claude.com/docs/en/plugins/create): layout, manifest, `--plugin-dir`, converting a `.claude/` setup.
+- [Plugin components](https://code.claude.com/docs/en/plugins/components), [manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference), and [plugin commands](https://code.claude.com/docs/en/plugins/cli-reference#plugin-validate): fields, agent frontmatter limits, path variables, validation.
+- [Measure plugin cost](https://code.claude.com/docs/en/plugins/measure) and [plugin security](https://code.claude.com/docs/en/plugins/security): `plugin details`, what a plugin can do, reviewing one.
+
+The validator's behavior on broken copies, and the `plugin details` figure for `/pr-risk`, were tested locally, not taken from the docs. "No component for permission rules or `.claude/rules/`" is read from the docs' list of components, which names neither.

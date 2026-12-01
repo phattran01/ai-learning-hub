@@ -299,6 +299,37 @@ This page is a draft: it appears in `astro dev` and is left out of production bu
 	]}
 />
 
+### L1.10: before and after (map with moves)
+
+<LayerStack
+	title="Harden and package"
+	variant="map"
+	legend={[
+		{ tone: 'blue', label: 'model decides' },
+		{ tone: 'amber', label: 'harness enforces' },
+	]}
+	box={{ label: 'Plugin', empty: 'Nothing packaged yet' }}
+	layers={[
+		{
+			label: 'Always on',
+			tiles: [
+				{ label: 'CLAUDE.md: conventions', tone: 'blue', badges: ['every request'] },
+				{ label: 'CLAUDE.md: never stage *.tfvars', tone: 'blue', badges: ['every request'] },
+				{ label: 'CLAUDE.md: run old_lint.sh', tone: 'blue', badges: ['every request'] },
+			],
+		},
+		{ label: 'On demand', tiles: [{ label: '/pr-risk', tone: 'blue', badges: ['on use'] }] },
+		{ label: 'On events', tiles: [] },
+		{ label: 'Harness' },
+	]}
+	moves={[
+		{ label: 'Before', detail: 'One guardrail is only a request.' },
+		{ label: 'Enforce', detail: 'The line becomes a hook.', actions: [{ tile: 'CLAUDE.md: never stage *.tfvars', to: 'On events', tone: 'amber', label: 'block_secret_staging.py', badges: ['PreToolUse'] }] },
+		{ label: 'Delete', detail: 'The script it names is gone.', actions: [{ tile: 'CLAUDE.md: run old_lint.sh', remove: true }] },
+		{ label: 'Package', detail: 'The reusable tiles go in the box.', actions: [{ wrap: ['/pr-risk', 'CLAUDE.md: never stage *.tfvars'] }] },
+	]}
+/>
+
 ### L1.3: progressive disclosure (reveal)
 
 <LayerStack

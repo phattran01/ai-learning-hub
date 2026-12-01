@@ -1072,6 +1072,72 @@
 	color: var(--diagram-text);
 }
 
+/* LayerStack: map with moves */
+
+.ls-moves .ls-tile {
+	min-width: 0;
+	max-width: 100%;
+}
+
+.ls-moves .ls-tile[hidden],
+.ls-moves .ls-box-row[hidden],
+.ls-moves .ls-box-empty[hidden] {
+	display: none;
+}
+
+.ls-moves .ls-tile-label {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.ls-moves .ls-badge {
+	white-space: normal;
+}
+
+.ls-moves .ls-tiles {
+	min-height: 1.6rem;
+}
+
+.ls-moves .ls-change {
+	border-color: var(--tone);
+	color: var(--tone-high);
+	font-weight: 600;
+}
+
+.ls-moves .ls-tile.removed {
+	border-style: dashed;
+}
+
+.ls-moves .ls-tile.removed .ls-tile-label {
+	text-decoration: line-through;
+}
+
+.ls-moves .ls-box {
+	padding: 0.5rem 0.75rem 0.6rem;
+	border: 2px dashed var(--diagram-line);
+	border-radius: 0.7rem;
+	transition: border-color 0.3s;
+}
+
+.ls-moves .ls-box.filled {
+	border-color: var(--diagram-accent);
+}
+
+.ls-moves .ls-box-empty,
+.ls-moves .ls-box-row-label {
+	margin: 0.2rem 0 0;
+	font-size: var(--sl-text-xs);
+	color: var(--diagram-muted);
+}
+
+.ls-moves .ls-box-row {
+	margin-top: 0.35rem;
+}
+
+.ls-moves .ls-box.filled .ls-box-row-label {
+	color: var(--diagram-text);
+}
+
 .ls-legend {
 	display: flex;
 	flex-wrap: wrap;
@@ -1155,6 +1221,7 @@
 	.layer-stack .ls-layer,
 	.layer-stack .ls-tile,
 	.layer-stack .ls-wrap,
+	.ls-moves .ls-box,
 	.ls-meter-block {
 		transition: none;
 	}

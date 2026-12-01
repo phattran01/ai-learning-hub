@@ -8,11 +8,15 @@
  *   ball falls and stops at the first layer that has a value.
  * - `map`: layers hold tiles with badges; each tiled layer lights in turn, then
  *   each scenario pulses the tile it names (`tile`). `wrap` draws a dashed box
- *   (e.g. plugins) around the tiled layers.
+ *   (e.g. plugins) around the tiled layers. With `moves`, it instead plays an
+ *   ordered before → after story: each step moves, rewrites, or removes tiles,
+ *   and `wrap` actions collect named tiles in the dashed `box`, sorted by layer.
+ *   Steps are cumulative, and any step can be shown directly.
  * - `reveal`: explicit `steps` light one layer each and set a small meter's
  *   blocks (e.g. what progressive disclosure loads into context).
  *
- * Layers are referenced by label. Laid out in HTML (not SVG) so tiles, badges,
+ * Layers are referenced by label, and tiles by the label they start with (which
+ * must be unique when `moves` is used). Laid out in HTML (not SVG) so tiles, badges,
  * and long labels wrap at phone width.
  *
  * Usage in MDX:
@@ -23,6 +27,14 @@
  *   <LayerStack title="Which effort wins" variant="precedence"
  *     layers={[{ label: 'CLAUDE_CODE_EFFORT_LEVEL' }, { label: '--effort flag' }, { label: 'model default' }]}
  *     scenarios={[{ label: 'Flag set', values: { '--effort flag': 'low', 'model default': 'medium' }, detail: '...' }]} />
+ *   <LayerStack title="Clean-up" variant="map" box={{ label: 'Plugin' }}
+ *     layers={[{ label: 'Always on', tiles: [{ label: 'Never edit X', tone: 'blue' }, { label: 'Old line' }] }, { label: 'On events', tiles: [] }]}
+ *     moves={[
+ *       { label: 'Before', detail: '...' },
+ *       { label: 'Enforce it', detail: '...', actions: [{ tile: 'Never edit X', to: 'On events', tone: 'amber', label: 'guard.py' }] },
+ *       { label: 'Delete it', detail: '...', actions: [{ tile: 'Old line', remove: true }] },
+ *       { label: 'Package', detail: '...', actions: [{ wrap: ['Never edit X'] }] },
+ *     ]} />
  */
 import DiagramControls from './DiagramControls.astro';
 import type { Tone } from './layout';
@@ -56,6 +68,29 @@ interface Scenario {
 	/** map: label of the tile to pulse. */
 	tile?: string;
 }
+/** map with `moves`: change one tile. Omitted fields keep their value. */
+interface TileAction {
+	/** The tile's original label. */
+	tile: string;
+	/** Move it to this layer. */
+	to?: string;
+	label?: string;
+	tone?: Tone;
+	badges?: string[];
+	/** Take it out of the map (shown struck through for this step, then gone). */
+	remove?: boolean;
+	/** Text badge for the change. Defaults to "moved from …", "removed", or "changed". */
+	note?: string;
+}
+interface WrapAction {
+	/** Original labels of the tiles to put in the box. */
+	wrap: string[];
+}
+interface Move {
+	label: string;
+	detail: string;
+	actions?: (TileAction | WrapAction)[];
+}
 interface MeterBlock {
 	label: string;
 	size: number;
@@ -76,6 +111,10 @@ interface Props {
 	steps?: RevealStep[];
 	/** map: a dashed box around the tiled layers. */
 	wrap?: { label: string; detail?: string; badges?: string[] };
+	/** map: ordered before → after steps (replaces the layer-by-layer steps). */
+	moves?: Move[];
+	/** map with `moves`: the box that `wrap` actions fill. */
+	box?: { label: string; empty?: string };
 	/** A side note shown under the stack. */
 	aside?: string;
 	/** map: colour key, e.g. [{ tone: 'blue', label: 'model decides' }]. */
@@ -93,6 +132,8 @@ const {
 	scenarios = [],
 	steps: revealSteps = [],
 	wrap,
+	moves,
+	box,
 	aside,
 	legend = [],
 	meter,
@@ -126,6 +167,84 @@ interface StepData {
 	meter?: MeterBlock[];
 }
 
+/** map with `moves`: one tile's look and place at one step. */
+interface TileState {
+	label: string;
+	tone: Tone;
+	badges: string[];
+	layer: number;
+	boxed?: boolean;
+	removed?: boolean;
+	gone?: boolean;
+	note?: string;
+	touched?: boolean;
+}
+const states: TileState[][] = [];
+const changeText: string[] = [];
+if (moves) {
+	if (variant !== 'map') throw new Error(`LayerStack "${title}": moves needs variant="map"`);
+	if (wrap || scenarios.length) throw new Error(`LayerStack "${title}": moves cannot be combined with wrap or scenarios`);
+	if (new Set(allTiles.map((t) => t.label)).size !== allTiles.length)
+		throw new Error(`LayerStack "${title}": tile labels must be unique when moves is used`);
+	let now: TileState[] = allTiles.map((t) => ({ label: t.label, tone: t.tone ?? 'neutral', badges: t.badges ?? [], layer: t.layer }));
+	for (const m of moves) {
+		now = now.map((t) => ({ ...t, touched: false, gone: t.gone || t.removed }));
+		const said: string[] = [];
+		for (const a of m.actions ?? []) {
+			if ('wrap' in a) {
+				if (!box) throw new Error(`LayerStack "${title}": a wrap action needs the box prop`);
+				for (const name of a.wrap) {
+					const t = now[tileIndex(name)];
+					if (t.removed) throw new Error(`LayerStack "${title}": cannot wrap removed tile "${name}"`);
+					t.boxed = true;
+					t.touched = true;
+				}
+				said.push(`packaged in "${box.label}": ${a.wrap.map((name) => now[tileIndex(name)].label).join('; ')}`);
+				continue;
+			}
+			const t = now[tileIndex(a.tile)];
+			if (t.removed) throw new Error(`LayerStack "${title}": tile "${a.tile}" was already removed`);
+			const old = t.label;
+			const from = t.layer;
+			t.touched = true;
+			if (a.to) {
+				t.layer = layerIndex(a.to);
+				if (!layers[t.layer].tiles) throw new Error(`LayerStack "${title}": layer "${a.to}" needs tiles (it may be [])`);
+			}
+			t.label = a.label ?? t.label;
+			t.tone = a.tone ?? t.tone;
+			t.badges = a.badges ?? t.badges;
+			t.removed = a.remove;
+			const moved = t.layer !== from;
+			t.note = a.note ?? (a.remove ? 'removed' : moved ? `moved from ${layers[from].label}` : 'changed');
+			const renamed = t.label !== old ? `"${t.label}"` : '';
+			said.push(
+				a.remove
+					? `"${old}" removed from ${layers[from].label}`
+					: moved
+						? `"${old}" moved from ${layers[from].label} to ${layers[t.layer].label}${renamed && ` as ${renamed}`}`
+						: `"${old}" changed${renamed && ` to ${renamed}`}`,
+			);
+		}
+		states.push(now);
+		changeText.push(said.length ? ` Changes: ${said.join('; ')}.` : '');
+	}
+}
+/** The whole placement at step i, in words (for the first and last details items). */
+const placement = (i: number) => {
+	const name = (t: TileState) => {
+		const extra = [...t.badges, ...(t.note ? [t.note] : [])];
+		return extra.length ? `${t.label} (${extra.join(', ')})` : t.label;
+	};
+	const list = (ts: TileState[]) => ts.map(name).join('; ') || 'nothing';
+	const live = states[i].filter((t) => !t.gone && !t.removed);
+	const parts = layers.flatMap((l, li) =>
+		l.tiles ? [`"${l.label}" holds ${list(live.filter((t) => t.layer === li && !t.boxed))}`] : [],
+	);
+	if (box) parts.push(`"${box.label}" holds ${list(live.filter((t) => t.boxed))}`);
+	return ` Tiles now: ${parts.join('. ')}.`;
+};
+
 let steps: StepData[] = [];
 if (variant === 'gate') {
 	steps = drops.map((d) => {
@@ -138,6 +257,12 @@ if (variant === 'gate') {
 		const layer = s.stopsAt ? layerIndex(s.stopsAt) : values.findIndex((v) => v !== '');
 		return { label: s.label, detail: s.detail, layer, values, chip: layer >= 0 ? values[layer] : '?', outcome: 'wins' };
 	});
+} else if (moves) {
+	steps = moves.map((m, i) => ({
+		label: m.label,
+		detail: m.detail + changeText[i] + (i === 0 || i === moves.length - 1 ? placement(i) : ''),
+		layer: -1,
+	}));
 } else if (variant === 'map') {
 	steps = [
 		...layers.flatMap((l, i) =>
@@ -169,10 +294,11 @@ const pct = (n: number) => `${Math.max(0.6, Math.min(100, (n / cap) * 100)).toFi
 ---
 
 <figure
-	class={`diagram layer-stack ls-${variant} not-content`}
+	class={`diagram layer-stack ls-${variant}${moves ? ' ls-moves' : ''} not-content`}
 	data-step-ms={stepMs}
 	data-count={steps.length}
 	data-steps={JSON.stringify(steps.map(({ detail, ...rest }) => rest))}
+	data-states={moves ? JSON.stringify(states) : undefined}
 >
 	<figcaption class="diagram-title">{title}</figcaption>
 	<div class="ls-stage">
@@ -214,7 +340,7 @@ const pct = (n: number) => `${Math.max(0.6, Math.min(100, (n / cap) * 100)).toFi
 							{variant === 'precedence' && <span class="ls-value unset">unset</span>}
 							{dropping && <span class="ls-outcome" />}
 						</div>
-						{l.tiles?.length ? (
+						{l.tiles?.length || (moves && l.tiles) ? (
 							<div class="ls-tiles">
 								{l.tiles.map((t) => (
 									<div class={`ls-tile tone-${t.tone ?? 'neutral'}`} data-tile={allTiles.findIndex((y) => y.label === t.label && y.layer === i)}>
@@ -228,6 +354,22 @@ const pct = (n: number) => `${Math.max(0.6, Math.min(100, (n / cap) * 100)).toFi
 						) : null}
 					</div>
 				),
+			)
+		}
+		{
+			moves && box && (
+				<div class="ls-box">
+					<p class="ls-wrap-label">{box.label}</p>
+					<p class="ls-box-empty">{box.empty ?? 'empty'}</p>
+					{layers.map((l, i) =>
+						l.tiles ? (
+							<div class="ls-box-row" data-box-layer={i} hidden>
+								<span class="ls-box-row-label">{l.label}</span>
+								<div class="ls-tiles" />
+							</div>
+						) : null,
+					)}
+				</div>
 			)
 		}
 		{dropping && <div class="ls-drop" aria-hidden="true" />}
@@ -304,7 +446,7 @@ const pct = (n: number) => `${Math.max(0.6, Math.min(100, (n / cap) * 100)).toFi
 </figure>
 
 <script>
-	import { createStepPlayer } from './stepPlayer';
+	import { createStepPlayer, prefersReducedMotion } from './stepPlayer';
 
 	interface StepData {
 		label: string;
@@ -315,6 +457,109 @@ const pct = (n: number) => `${Math.max(0.6, Math.min(100, (n / cap) * 100)).toFi
 		values?: string[];
 		tile?: number;
 		wrap?: boolean;
+	}
+
+	interface TileState {
+		label: string;
+		tone: string;
+		badges: string[];
+		layer: number;
+		boxed?: boolean;
+		removed?: boolean;
+		gone?: boolean;
+		note?: string;
+		touched?: boolean;
+	}
+
+	/**
+	 * `moves`: draw any step from its precomputed cumulative state, so jumping,
+	 * stepping back, and looping all show the right picture.
+	 */
+	function createMoves(fig: HTMLElement, stage: HTMLElement) {
+		const states = JSON.parse(fig.dataset.states!) as TileState[][];
+		const tiles = [...fig.querySelectorAll<HTMLElement>('.ls-tile')].sort(
+			(a, b) => Number(a.dataset.tile) - Number(b.dataset.tile),
+		);
+		const slots = new Map<number, HTMLElement>();
+		for (const el of stage.querySelectorAll<HTMLElement>('.ls-layer')) {
+			const slot = el.querySelector<HTMLElement>('.ls-tiles');
+			if (slot) slots.set(Number(el.dataset.layer), slot);
+		}
+		const rows = new Map<number, HTMLElement>();
+		for (const el of stage.querySelectorAll<HTMLElement>('.ls-box-row')) rows.set(Number(el.dataset.boxLayer), el);
+		const empty = stage.querySelector<HTMLElement>('.ls-box-empty');
+		const boxEl = stage.querySelector<HTMLElement>('.ls-box');
+		let current = 0;
+
+		const span = (cls: string, text: string) => {
+			const el = document.createElement('span');
+			el.className = cls;
+			el.textContent = text;
+			return el;
+		};
+
+		const apply = (i: number) => {
+			states[i].forEach((s, k) => {
+				const el = tiles[k];
+				el.className = `ls-tile tone-${s.tone}`;
+				el.classList.toggle('pulse', !!s.touched);
+				el.classList.toggle('removed', !!s.removed);
+				el.hidden = !!s.gone;
+				el.replaceChildren(
+					span('ls-tile-label', s.label),
+					...s.badges.flatMap((b) => [' ', span('ls-badge', b)]),
+					...(s.note ? [' ', span('ls-badge ls-change', s.note)] : []),
+				);
+				// Appending in tile order keeps the order stable whatever step came before.
+				const home = s.boxed ? rows.get(s.layer)?.querySelector('.ls-tiles') : slots.get(s.layer);
+				home?.append(el);
+			});
+			const boxed = states[i].filter((s) => s.boxed && !s.gone);
+			for (const [li, row] of rows) row.hidden = !boxed.some((s) => s.layer === li);
+			if (empty) empty.hidden = boxed.length > 0;
+			boxEl?.classList.toggle('filled', boxed.length > 0);
+		};
+
+		// Reserve the tallest step's height so the page below does not jump.
+		let width = 0;
+		new ResizeObserver(() => {
+			if (stage.clientWidth === width) return;
+			width = stage.clientWidth;
+			stage.style.minHeight = '';
+			let tallest = 0;
+			for (let i = 0; i < states.length; i++) {
+				apply(i);
+				tallest = Math.max(tallest, stage.offsetHeight);
+			}
+			stage.style.minHeight = `${tallest}px`;
+			apply(current);
+		}).observe(stage);
+
+		return (i: number, previous: number) => {
+			current = i;
+			if (previous < 0 || prefersReducedMotion()) {
+				apply(i);
+				return;
+			}
+			const base = stage.getBoundingClientRect();
+			const before = tiles.map((el) => el.getBoundingClientRect());
+			for (const el of tiles) for (const anim of el.getAnimations()) if (anim.id === 'ls-move') anim.cancel();
+			apply(i);
+			const after = stage.getBoundingClientRect();
+			tiles.forEach((el, k) => {
+				const a = before[k];
+				const b = el.getBoundingClientRect();
+				if (!a.width || !b.width) return;
+				const dx = a.left - base.left - (b.left - after.left);
+				const dy = a.top - base.top - (b.top - after.top);
+				if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+				el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], {
+					id: 'ls-move',
+					duration: 600,
+					easing: 'ease-in-out',
+				});
+			});
+		};
 	}
 
 	const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -330,10 +575,11 @@ const pct = (n: number) => `${Math.max(0.6, Math.min(100, (n / cap) * 100)).toFi
 		const drop = fig.querySelector<HTMLElement>('.ls-drop');
 		const sorted = [...layerEls.entries()].sort((a, b) => a[0] - b[0]).map(([, el]) => el);
 		let current: StepData = steps[0];
+		const showMoves = fig.dataset.states ? createMoves(fig, stage) : null;
 
 		createStepPlayer(fig, {
 			count: steps.length,
-			onStep: (i) => {
+			onStep: (i, previous) => {
 				current = steps[i];
 				for (const [li, el] of layerEls) {
 					el.classList.toggle('active', li === current.layer);
@@ -349,6 +595,7 @@ const pct = (n: number) => `${Math.max(0.6, Math.min(100, (n / cap) * 100)).toFi
 					if (outcome) outcome.textContent = '';
 				}
 				tiles.forEach((t) => t.classList.toggle('pulse', Number(t.dataset.tile) === current.tile));
+				showMoves?.(i, previous);
 				wrapEl?.classList.toggle('active', !!current.wrap);
 				notes.forEach((n) => n.classList.toggle('active', Number(n.dataset.noteStep) === i));
 				if (drop) {

@@ -20,3 +20,4 @@ Status values: `not started`, `in progress`, `done`.
 | L1.7 parallel-agents | 1 Claude Code workflows | not started | | | Built 2026-11-30 (M3) |
 | L1.8 loops-and-scheduling | 1 Claude Code workflows | not started | | | Built 2026-11-30 (M3) |
 | L1.9 headless-and-ci | 1 Claude Code workflows | not started | | | Built 2026-11-30 (M3) |
+| L1.10 capstone-setup-review | 1 Claude Code workflows | not started | | | Built 2026-11-30 (M3) |
